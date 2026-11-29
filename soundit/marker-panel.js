@@ -20,7 +20,7 @@
 	var KEY = 'pk_mrkpanel';
 	var S = {
 		zh: {
-			title: '標記清單', mt: '多軌', g_add: '新增', g_del: '刪除', g_edit: '編輯', g_list: '整理', more: '更多工具', c_type: '類型（點一下切換）',
+			title: '標記清單', c_dot: '色點', fsync: '類型篩選同步到聲波上的標記', flt_n: '{n} 種類型', tab_list: '清單', sel_n: '已選 {n} 項', sel_all: '全選', sel_clear: '取消選取', del_s: '刪除', mrg_s: '合併', ren_s: '批次命名', exp_s: '匯出…', g_cur: '目前標記', mt: '多軌', g_add: '新增', g_del: '刪除', g_edit: '編輯', g_list: '整理', more: '更多工具', c_type: '類型（點一下切換）',
 			tip_cur: '在播放游標處加入標記（快捷鍵 M）', tip_in: '在選取範圍的起點加入標記', tip_out: '在選取範圍的終點加入標記', tip_mkr: '以選取範圍建立一個區間標記',
 			tip_tosel: '把目前標記的區間設為選取範圍', tip_spl: '在游標處把目前標記分成兩段', tip_mrg: '把勾選的標記合併成一個（要勾選 2 個以上）', tip_miss: '找出有聲音但沒被任何標記涵蓋的地方',
 			tip_del: '刪除勾選的標記（也可按 Delete）', tip_rng: '刪除選取範圍內的標記', tip_all: '刪除全部標記（會先確認，可復原）', tip_ren: '用範本一次重新命名標記（例如 段01、段02…）', tip_imp: '從 Audacity、CSV、CUE、YouTube 章節匯入', tip_exp: '匯出成 Audacity、CSV、CUE、YouTube 章節',
@@ -57,7 +57,7 @@
 			cols: '顯示欄位', prec: '時間精確度', p0: '秒（0:00）', p1: '0.1 秒（0:00.0）', p2: '0.01 秒（0:00.00）', p3: '毫秒（0:00.000）', full_tip: '完整時間：'
 		},
 		en: {
-			title: 'Markers', mt: 'Multitrack', g_add: 'Add', g_del: 'Delete', g_edit: 'Edit', g_list: 'Organize', more: 'More tools', c_type: 'Type (click to cycle)',
+			title: 'Markers', c_dot: 'Color dot', fsync: 'Apply the type filter to markers on the waveform', flt_n: '{n} types', tab_list: 'List', sel_n: '{n} selected', sel_all: 'Select all', sel_clear: 'Clear selection', del_s: 'Delete', mrg_s: 'Merge', ren_s: 'Rename', exp_s: 'Export…', g_cur: 'Current marker', mt: 'Multitrack', g_add: 'Add', g_del: 'Delete', g_edit: 'Edit', g_list: 'Organize', more: 'More tools', c_type: 'Type (click to cycle)',
 			tip_cur: 'Add a marker at the playback cursor (shortcut M)', tip_in: 'Add a marker at the selection start', tip_out: 'Add a marker at the selection end', tip_mkr: 'Create a range marker from the selection',
 			tip_tosel: 'Select the current marker\'s range', tip_spl: 'Split the current marker in two at the cursor', tip_mrg: 'Merge the checked markers into one (check 2 or more)', tip_miss: 'Find sound that no marker covers',
 			tip_del: 'Delete the checked markers (or press Delete)', tip_rng: 'Delete markers inside the selection', tip_all: 'Delete all markers (asks first, can be undone)', tip_ren: 'Rename markers with a template (e.g. Seg01, Seg02…)', tip_imp: 'Import from Audacity, CSV, CUE or YouTube chapters', tip_exp: 'Export as Audacity, CSV, CUE or YouTube chapters',
@@ -111,19 +111,43 @@
 		'.pk_mp{position:fixed;z-index:12;top:90px;right:16px;width:410px;height:360px;min-width:290px;min-height:200px;max-width:96vw;max-height:92vh;' +
 		'resize:both;overflow:hidden;display:flex;flex-direction:column;background:var(--bg-2);color:var(--fg-0);' +
 		'border:1px solid var(--bd-h);border-radius:var(--r-lg);box-shadow:0 10px 30px rgba(0,0,0,.5);font:12px/1.4 var(--ff);outline:0}' +
-		'.pk_mp_h{display:flex;align-items:center;padding:7px 10px;background:var(--bg-3);cursor:move;touch-action:none;user-select:none;-webkit-user-select:none}' +
-		'.pk_mp_h b{flex:1;font-weight:600;letter-spacing:.3px}' +
-		'.pk_mp_h em{font-style:normal;color:var(--fg-2);margin-left:8px;font-size:11px}' +
+		'.pk_mp_h{display:flex;align-items:center;padding:0 6px 0 4px;background:var(--bg-3);border-bottom:1px solid var(--bd);cursor:move;touch-action:none;user-select:none;-webkit-user-select:none}' +
+		'.pk_mp_h em{font-style:normal;color:var(--fg-2);margin-right:6px;font-size:11px}' +
+
 		'.pk_mp_x{cursor:pointer;padding:0 6px;font-size:16px;line-height:18px;color:var(--fg-1)}.pk_mp_x:hover{color:var(--fg-0)}' +
-		'.pk_mp_tb{display:flex;flex-direction:column;gap:5px;padding:6px 8px;border-bottom:1px solid var(--bd)}' +
+		/* 工具列：第一列＝新增；第二列＝篩選＋更多工具。勾選任何標記後，第二列換成「選取操作列」（像 Gmail） */
+		'.pk_mp_tb{position:relative;display:flex;flex-direction:column;gap:6px;padding:8px;border-bottom:1px solid var(--bd)}' +
 		'.pk_mp_g{display:flex;flex-wrap:wrap;align-items:center;gap:4px}' +
-		'.pk_mp_gl{flex:0 0 34px;color:var(--fg-2);font-size:11px}' +
-		'.pk_mp_mb{margin-left:auto;font:inherit;color:var(--fg-1);background:transparent;border:0;padding:3px 4px;cursor:pointer}.pk_mp_mb:hover{color:var(--fg-0)}' +
-		'.pk_mp_more{display:none;flex-direction:column;gap:5px}.pk_mp_tb.pk_more .pk_mp_more{display:flex}' +
-		'.pk_mp_tb a.off{opacity:.45}' +
-		'.pk_mp_tb a{cursor:pointer;padding:3px 8px;border:1px solid var(--bd);border-radius:var(--r-md);background:var(--bg-1);color:var(--fg-0);white-space:nowrap;user-select:none}' +
-		'.pk_mp_tb a:hover{border-color:var(--bd-h)}.pk_mp_tb a.dg{color:var(--rec)}' +
-		'.pk_mp_tb select{padding:2px 4px;border:1px solid var(--bd);border-radius:var(--r-md);background:var(--bg-1);color:var(--fg-0);font:inherit}' +
+		'.pk_mp_add a{flex:1 1 auto;text-align:center}' +
+		'.pk_mp_add a:first-child{border-color:var(--ac);background:var(--ac-soft)}' +
+		'.pk_mp_tb a{cursor:pointer;padding:4px 9px;border:1px solid var(--bd);border-radius:var(--r-md);background:var(--bg-1);color:var(--fg-0);white-space:nowrap;user-select:none;transition:border-color .12s,background .12s}' +
+		'.pk_mp_tb a:hover{border-color:var(--bd-h);background:var(--bg-3)}' +
+		'.pk_mp_tb a.off{opacity:.4}' +
+		'.pk_mp_tb select{padding:3px 4px;border:1px solid var(--bd);border-radius:var(--r-md);background:var(--bg-1);color:var(--fg-0);font:inherit}' +
+		'.pk_mp_r2{min-height:28px}' +
+		'.pk_mp_r2 .pk_mp_fb{margin-left:auto;font:inherit;color:var(--fg-0);background:var(--bg-1);border:1px solid var(--bd);border-radius:var(--r-md);padding:3px 8px;cursor:pointer}.pk_mp_fb:hover{border-color:var(--bd-h)}.pk_mp_fb.on{border-color:var(--ac);color:var(--ac)}.pk_mp_mb{font:inherit;color:var(--fg-1);background:transparent;border:1px solid transparent;border-radius:var(--r-md);padding:3px 8px;cursor:pointer}' +
+		'.pk_mp_mb:hover,.pk_mp_mb[aria-expanded=true]{color:var(--fg-0);background:var(--bg-3)}' +
+		/* 選取操作列 */
+		'.pk_mp_sb{display:none;flex-wrap:wrap;align-items:center;gap:2px;min-height:28px;padding:0 4px 0 2px;border-radius:var(--r-md);background:var(--ac-soft);animation:pk_mp_in .14s ease-out}' +
+		'.pk_mp_tb.pk_mp_has .pk_mp_r2{display:none}.pk_mp_tb.pk_mp_has .pk_mp_sb{display:flex}' +
+		'@keyframes pk_mp_in{from{opacity:0;transform:translateY(-3px)}to{opacity:1;transform:none}}' +
+		'.pk_mp_sx{font:inherit;font-size:15px;line-height:1;color:var(--fg-1);background:transparent;border:0;border-radius:50%;width:24px;height:24px;cursor:pointer;padding:0}.pk_mp_sx:hover{background:var(--bg-3);color:var(--fg-0)}' +
+		'.pk_mp_sn{font-weight:600;margin:0 4px 0 2px;white-space:nowrap}' +
+		'.pk_mp_tb .pk_mp_sb a{border-color:transparent;background:transparent;padding:3px 8px}' +
+		'.pk_mp_tb .pk_mp_sb a:hover{background:var(--bg-3);border-color:transparent}' +
+		'.pk_mp_tb .pk_mp_sb a.ln{color:var(--ac);padding:3px 4px}' +
+		'.pk_mp_sb .sp{flex:1}' +
+		'.pk_mp_tb a.dg,.pk_mp_menu a.dg{color:var(--rec)}' +
+		/* 更多工具選單 */
+		'.pk_mp_menu{display:none;position:absolute;z-index:5;left:8px;top:calc(100% - 6px);min-width:190px;overflow:auto;padding:4px;background:var(--bg-2);border:1px solid var(--bd-h);border-radius:var(--r-md);box-shadow:0 8px 24px rgba(0,0,0,.45)}' +
+		'.pk_mp_menu.on{display:block}' +
+		'.pk_mp_tb .pk_mp_menu a{display:block;padding:5px 10px;border:0;border-radius:4px;background:transparent}' +
+		'.pk_mp_tb .pk_mp_menu a:hover{background:var(--bg-3)}' +
+		'.pk_mp_menu.pk_mp_fm{left:auto;right:8px;min-width:160px}' +
+		'.pk_mp_fm label{display:flex;align-items:center;gap:8px;padding:5px 10px;border-radius:4px;cursor:pointer;white-space:nowrap}.pk_mp_fm label:hover{background:var(--bg-3)}' +
+		'.pk_mp_fm input{margin:0;accent-color:var(--ac)}.pk_mp_fm em{margin-left:auto;padding-left:16px;font-style:normal;font-size:10px;color:var(--fg-2)}' +
+		'.pk_mp_menu hr{border:0;border-top:1px solid var(--bd);margin:4px 2px}' +
+		'.pk_mp_menu small{display:block;padding:4px 10px 2px;color:var(--fg-2);font-size:10px;letter-spacing:.4px}' +
 		'.pk_mp_l{flex:1;overflow:auto;min-height:0}' +
 		'.pk_mp_l table{width:100%;border-collapse:collapse}' +
 		'.pk_mp_l th{position:sticky;top:0;background:var(--bg-2);text-align:left;font-weight:500;color:var(--fg-2);padding:4px 6px;border-bottom:1px solid var(--bd);z-index:1}' +
@@ -138,15 +162,19 @@
 		'.pk_mp_dot{display:inline-block;width:12px;height:12px;border-radius:50%;vertical-align:middle;cursor:pointer;box-shadow:inset 0 0 0 1px rgba(0,0,0,.4)}' +
 		'.pk_mp_l input.ed{width:100%;box-sizing:border-box;min-width:0;background:var(--bg-0);color:var(--fg-0);border:1px solid var(--ac);border-radius:2px;padding:1px 4px;font:inherit}' +
 		'.pk_mp_e{padding:18px 12px;color:var(--fg-2);text-align:center;white-space:normal}' +
-		'.pk_mp_f{padding:6px 10px;border-top:1px solid var(--bd);display:flex;flex-direction:column;gap:3px;color:var(--fg-1)}' +
-		'.pk_mp_f label{display:flex;align-items:center;gap:6px;cursor:pointer}.pk_mp_f input{margin:0;accent-color:var(--ac)}' +
-		'.pk_mp_f small{color:var(--fg-2);font-size:10px}' +
-		'.pk_mp_oh{display:flex;align-items:center;gap:10px;flex-wrap:wrap}' +
-		'.pk_mp_ob{font:inherit;color:var(--fg-1);background:var(--bg-2);border:1px solid var(--bd);border-radius:4px;padding:2px 10px;cursor:pointer}.pk_mp_ob:hover{border-color:var(--ac);color:var(--fg-0)}' +
-		'.pk_mp_o{display:none;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:3px 14px;margin-top:6px;max-height:34vh;overflow:auto}' +
-		'.pk_mp_f.pk_open .pk_mp_o{display:grid}' +
+		/* 分頁：清單／設定 */
+		'.pk_mp_tabs{display:flex;flex:1;align-self:stretch;min-width:0}' +
+		'.pk_mp_tabs button{font:inherit;cursor:pointer;padding:8px 10px 7px;margin-bottom:-1px;color:var(--fg-2);background:transparent;border:0;border-bottom:2px solid transparent;user-select:none;white-space:nowrap}' +
+		'.pk_mp_cnt{font-style:normal;font-weight:400;font-size:10px;color:var(--fg-2);margin-left:4px}.pk_mp_tabs .pk_mp_tg{font-size:14px;line-height:1;padding:8px 9px 7px}' +
+		'.pk_mp_tabs button:hover{color:var(--fg-0)}.pk_mp_tabs button.on{color:var(--fg-0);font-weight:600;border-bottom-color:var(--ac)}' +
+		'.pk_mp_pg{display:none;flex:1;flex-direction:column;min-height:0}' +
+		'.pk_mp.pk_tab_l .pk_mp_pl,.pk_mp.pk_tab_s .pk_mp_ps{display:flex}' +
+		'.pk_mp_ps{overflow:auto;padding:10px 12px}' +
+
+		'.pk_mp_o{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:9px 16px;align-content:start;color:var(--fg-1)}' +
+		'.pk_mp_o label{display:flex;align-items:center;gap:6px;cursor:pointer}.pk_mp_o input[type=checkbox]{margin:0;accent-color:var(--ac)}' +
 		'.pk_mp_cg{grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:center;gap:3px 12px}' +
-		'.pk_mp_l.hd_tm .tm,.pk_mp_l.hd_en .en,.pk_mp_l.hd_ln .ln,.pk_mp_l.hd_nt .nt{display:none}' +
+		'.pk_mp_l.hd_dk .k,.pk_mp_l.hd_tm .tm,.pk_mp_l.hd_en .en,.pk_mp_l.hd_ln .ln,.pk_mp_l.hd_nt .nt{display:none}' +
 		'.pk_mp_dks{display:flex;gap:2px;margin-left:8px}' +
 		'.pk_mp_dk{cursor:pointer;padding:3px 4px;line-height:0;color:var(--fg-2);border-radius:3px}.pk_mp_dk:hover{color:var(--fg-0);background:var(--bg-2)}.pk_mp_dk.on{color:var(--ac)}' +
 		/* 停靠：貼在工具列下方、畫面左／右側；其餘區塊用 margin 讓出空間（見 body.pk_mpd_*） */
@@ -162,11 +190,27 @@
 		'@media (max-width:600px){.pk_mp{left:2vw;right:2vw;width:auto;top:70px}}';
 
 	var el = null, body = null, titleEl = null, boxEl = null, headCk = null;
-	var FLT_KEY = 'pk_mrkpanel_flt', FLTS = ['all', 'normal', 'chapter', 'loop', 'range'];
-	var flt = (function () { try { var v = w.localStorage.getItem (FLT_KEY); return FLTS.indexOf (v) > -1 ? v : 'all'; } catch (e) { return 'all'; } })();
-	function match ( x ) {
-		return flt === 'all' || (flt === 'range' ? x.end > x.time : flt === 'normal' ? !x.type : x.type === flt);
+	/* 類型篩選（可複選）：一般＝一般點標記、區間＝沒指定類型的區間標記、章節、循環 */
+	var FLT_KEY = 'pk_mrkpanel_flt2', FLTS = ['normal', 'range', 'chapter', 'loop'];
+	var flt = (function () {
+		var o = {normal: 1, range: 1, chapter: 1, loop: 1};
+		try {
+			var v = JSON.parse (w.localStorage.getItem (FLT_KEY) || 'null');
+			if (v && typeof v === 'object') { FLTS.forEach ( function ( k ) { o[k] = v[k] === 0 ? 0 : 1; }); if (!FLTS.some ( function ( k ) { return o[k]; })) FLTS.forEach ( function ( k ) { o[k] = 1; }); }
+		} catch (e) {}
+		return o;
+	})();
+	function kindOf ( x ) { return x.type === 'chapter' ? 'chapter' : x.type === 'loop' ? 'loop' : x.end > x.time ? 'range' : 'normal'; }
+	function match ( x ) { return !!flt[ kindOf ( x ) ]; }
+	/* 篩選同步到聲波：只在面板開著、有篩選、且開啟同步時，才叫 markers.js 隱藏被篩掉的標記 */
+	var FS_KEY = 'pk_mp_fsync';
+	var fsync = (function () { try { return w.localStorage.getItem (FS_KEY) !== '0'; } catch (e) { return true; } })();
+	function applyViewFilter () {
+		var m = M ();
+		if (!m || !m.setViewFilter) return ;
+		m.setViewFilter (open_ && fsync && FLTS.some ( function ( k ) { return !flt[k]; }) ? match : null);
 	}
+	function fltSig () { return FLTS.map ( function ( k ) { return flt[k] ? 1 : 0; }).join (''); }
 	var checked = {}, sig = '', lastAct = null, editing = false, timer = 0, raf = 0, open_ = false;
 
 	function M () { return PKAE.mrk; }
@@ -182,7 +226,7 @@
 	 *   - 把標題列拖到畫面左／右邊緣放開＝停靠；停靠後把標題列拖離邊緣＝變回浮動視窗。
 	 *   - 視窗太窄（<= 760px，手機）不停靠，維持浮動；變寬後自動恢復。
 	 * ====================================================================== */
-	var DK_KEY = 'pk_mp_dock', DW_KEY = 'pk_mp_dw', DW_DEF = 420, EDGE = 72;
+	var OPEN_KEY = 'pk_mp_open', DK_KEY = 'pk_mp_dock', DW_KEY = 'pk_mp_dw', DW_DEF = 420, EDGE = 72;
 	var mode = (function () { try { var v = w.localStorage.getItem (DK_KEY); return v === 'l' || v === 'r' ? v : 'f'; } catch (e) { return 'f'; } })();
 	var dw = (function () { try { var v = parseInt (w.localStorage.getItem (DW_KEY), 10); return v > 0 ? v : DW_DEF; } catch (e) { return DW_DEF; } })();
 	var fl = null, applied = 'f', dropEl = null, lastTop = -1, lastW = -1;
@@ -247,8 +291,14 @@
 			el.style.left = el.style.right = el.style.height = '';
 			layoutDock (true);
 		}
-		var bs = el.querySelectorAll ('.pk_mp_dk'), i;
-		for (i = 0; i < bs.length; ++i) bs[i].classList.toggle ('on', bs[i].getAttribute ('data-d') === m);
+		var dkb = el.querySelector ('.pk_mp_dk');
+		if (dkb) {
+			dkb.setAttribute ('data-d', m);
+			dkb.innerHTML = dkIcon (m);
+			dkb.title = T ('dk_' + DK_NEXT[m]);
+			dkb.classList.toggle ('on', m !== 'f');
+			dkb.style.display = canDock () ? '' : 'none';
+		}
 		if (prev !== m) fireResize ();
 	}
 
@@ -268,9 +318,9 @@
 	}
 
 	/* 欄位顯示與時間精確度（預設：只顯示「時間」「結束」，時間只到秒） */
-	var COL_KEY = 'pk_mp_cols', PREC_KEY = 'pk_mp_prec', COLS = ['tm', 'en', 'ln', 'nt'];
+	var COL_KEY = 'pk_mp_cols', PREC_KEY = 'pk_mp_prec', COLS = ['dk', 'tm', 'en', 'ln', 'nt'];
 	var cols = (function () {
-		var o = {tm: 1, en: 1, ln: 0, nt: 0};
+		var o = {dk: 1, tm: 1, en: 1, ln: 0, nt: 0};
 		try { var v = JSON.parse (w.localStorage.getItem (COL_KEY) || 'null'); if (v) COLS.forEach (function ( k ) { if (k in v) o[k] = v[k] ? 1 : 0; }); } catch (e) {}
 		return o;
 	})();
@@ -295,13 +345,21 @@
 		return '<a data-a="' + a + '"' + (cls ? ' class="' + cls + '"' : '') + ' title="' + esc (T ('tip_' + a)) + '">' + esc (T (a)) + '</a>';
 	}
 
+	function btnL ( a, lbl, cls ) {
+		return '<a data-a="' + a + '"' + (cls ? ' class="' + cls + '"' : '') + ' title="' + esc (T ('tip_' + a)) + '">' + esc (T (lbl)) + '</a>';
+	}
+
 	var DK_SVG = {
 		l: '<rect x="1" y="1" width="5" height="10" fill="currentColor"/>',
 		r: '<rect x="10" y="1" width="5" height="10" fill="currentColor"/>',
 		f: '<rect x="4.5" y="3.5" width="7" height="5" fill="none" stroke="currentColor"/>'
 	};
+	var DK_NEXT = {f: 'r', r: 'l', l: 'f'};
+	function dkIcon ( k ) {
+		return '<svg width="16" height="12" viewBox="0 0 16 12" aria-hidden="true"><rect x=".5" y=".5" width="15" height="11" rx="1.5" fill="none" stroke="currentColor"/>' + DK_SVG[k] + '</svg>';
+	}
 	function dkBtn ( k ) {
-		return '<a class="pk_mp_dk" data-d="' + k + '" title="' + esc (T ('dk_' + k)) + '"><svg width="16" height="12" viewBox="0 0 16 12" aria-hidden="true"><rect x=".5" y=".5" width="15" height="11" rx="1.5" fill="none" stroke="currentColor"/>' + DK_SVG[k] + '</svg></a>';
+		return '<a class="pk_mp_dk" role="button" tabindex="0" data-d="' + k + '" title="' + esc (T ('dk_' + DK_NEXT[k])) + '">' + dkIcon (k) + '</a>';
 	}
 
 	function build () {
@@ -315,21 +373,38 @@
 		el.className = 'pk_mp';
 		el.tabIndex = -1;
 		el.innerHTML =
-			'<div class="pk_mp_h"><b></b><span class="pk_mp_dks">' + dkBtn ('l') + dkBtn ('f') + dkBtn ('r') + '</span><a class="pk_mp_x" title="' + esc (T ('close')) + '">&times;</a></div>' +
+			'<div class="pk_mp_h"><span class="pk_mp_tabs" role="tablist"><button type="button" role="tab" data-t="l">' + esc (T ('tab_list')) + '</button><button type="button" role="tab" data-t="s">' + esc (T ('opts')) + '</button></span><span class="pk_mp_dks">' + dkBtn ('f') + '</span><a class="pk_mp_x" title="' + esc (T ('close')) + '">&times;</a></div>' +
+			'<div class="pk_mp_pg pk_mp_pl">' +
 			'<div class="pk_mp_tb">' +
-				'<div class="pk_mp_g"><span class="pk_mp_gl">' + esc (T ('g_add')) + '</span>' + btn ('cur') + btn ('in') + btn ('out') + btn ('mkr') + '</div>' +
-				'<div class="pk_mp_g"><span class="pk_mp_gl">' + esc (T ('g_del')) + '</span>' + btn ('del', 'dg') + btn ('rng', 'dg') + btn ('all', 'dg') + '<button type="button" class="pk_mp_mb" aria-expanded="false">' + esc (T ('more')) + ' \u25B8</button></div>' +
-				'<div class="pk_mp_more">' +
-					'<div class="pk_mp_g"><span class="pk_mp_gl">' + esc (T ('g_edit')) + '</span>' + btn ('spl') + btn ('mrg') + '<a data-a="shf" title="' + esc (T ('shf_tip')) + '">' + esc (T ('shf')) + '</a>' + btn ('tosel') + btn ('miss') + '</div>' +
-					'<div class="pk_mp_g"><span class="pk_mp_gl">' + esc (T ('g_list')) + '</span>' + btn ('ren') + btn ('rcl') + btn ('imp') + btn ('exp') +
-						'<select class="flt" title="' + esc (T ('flt_tip')) + '">' + FLTS.map ( function ( k ) { return '<option value="' + k + '"' + (k === flt ? ' selected' : '') + '>' + esc (T ('flt_' + k)) + '</option>'; }).join ('') + '</select></div>' +
+				'<div class="pk_mp_g pk_mp_r2">' +
+					'<button type="button" class="pk_mp_mb" aria-haspopup="menu" aria-expanded="false">' + esc (T ('g_edit')) + ' \u25BE</button>' +
+					'<button type="button" class="pk_mp_fb" aria-haspopup="true" aria-expanded="false" title="' + esc (T ('flt_tip')) + '"></button>' +
+				'</div>' +
+				'<div class="pk_mp_g pk_mp_sb" role="toolbar">' +
+					'<button type="button" class="pk_mp_sx" data-a="clr" title="' + esc (T ('sel_clear')) + '" aria-label="' + esc (T ('sel_clear')) + '">&times;</button>' +
+					'<span class="pk_mp_sn"></span>' +
+					'<a class="ln" data-a="selall">' + esc (T ('sel_all')) + '</a>' +
+					'<span class="sp"></span>' +
+					btnL ('mrg', 'mrg_s') + btnL ('ren', 'ren_s') + btnL ('exp', 'exp_s') + btnL ('del', 'del_s', 'dg') +
+				'</div>' +
+				'<div class="pk_mp_menu pk_mp_fm" role="group">' +
+					'<label><input type="checkbox" class="fa"> <b>' + esc (T ('flt_all')) + '</b></label><hr>' +
+					FLTS.map ( function ( k ) { return '<label><input type="checkbox" class="fk" data-k="' + k + '"> <span>' + esc (T ('flt_' + k)) + '</span><em></em></label>'; }).join ('') +
+				'</div>' +
+				'<div class="pk_mp_menu" role="menu">' +
+					'<small>' + esc (T ('g_add')) + '</small>' + btn ('cur') + btn ('in') + btn ('out') + btn ('mkr') +
+					'<hr><small>' + esc (T ('g_cur')) + '</small>' + btn ('spl') + btn ('tosel') + '<a data-a="shf" title="' + esc (T ('shf_tip')) + '">' + esc (T ('shf')) + '</a>' +
+					'<hr><small>' + esc (T ('g_list')) + '</small>' + btn ('ren') + btn ('rcl') + btn ('miss') +
+					'<hr>' + btn ('imp') + btn ('exp') +
+					'<hr>' + btn ('rng', 'dg') + btn ('all', 'dg') +
 				'</div>' +
 			'</div>' +
-			'<div class="pk_mp_l"><table><thead><tr><th class="c"><input type="checkbox" class="hck" title="' + esc (T ('all_ck')) + '"></th><th>#</th><th></th><th>' + esc (T ('c_name')) + '</th><th class="tm">' + esc (T ('c_time')) + '</th><th class="en">' + esc (T ('c_end')) + '</th><th class="ln">' + esc (T ('c_len')) + '</th><th class="nt">' + esc (T ('c_note')) + '</th><th title="' + esc (T ('c_type')) + '">\u25C7</th><th title="' + esc (T ('lock')) + '">\uD83D\uDD12</th></tr></thead><tbody></tbody></table><div class="pk_mp_e" style="display:none">' + esc (T ('empty')) + '</div></div>' +
-			'<div class="pk_mp_f"><div class="pk_mp_oh"><button type="button" class="pk_mp_ob" aria-expanded="false">\u2699 ' + esc (T ('opts')) + ' \u25B8</button><small>' + esc (T ('hint')) + '</small></div><div class="pk_mp_o"><div class="pk_mp_cg"><span>' + esc (T ('cols')) + '</span><label><input type="checkbox" class="cc" data-c="tm">' + esc (T ('c_time')) + '</label><label><input type="checkbox" class="cc" data-c="en">' + esc (T ('c_end')) + '</label><label><input type="checkbox" class="cc" data-c="ln">' + esc (T ('c_len')) + '</label><label><input type="checkbox" class="cc" data-c="nt">' + esc (T ('c_note')) + '</label></div><label>' + esc (T ('prec')) + ' <select class="prc"><option value="0">' + esc (T ('p0')) + '</option><option value="1">' + esc (T ('p1')) + '</option><option value="2">' + esc (T ('p2')) + '</option><option value="3">' + esc (T ('p3')) + '</option></select></label><label><input type="checkbox" class="jpl">' + esc (T ('jp')) + '</label><label>' + esc (T ('pm')) + ' <select class="pmm"><option value="off">' + esc (T ('pm_off')) + '</option><option value="stop">' + esc (T ('pm_stop')) + '</option><option value="next">' + esc (T ('pm_next')) + '</option></select></label><label>' + esc (T ('pm_pre')) + ' <input type="number" class="pmp" min="0" max="5" step="0.1" style="width:64px"></label><label>' + esc (T ('pm_max')) + ' <input type="number" class="pmx" min="0" max="600" step="1" style="width:64px"></label><label>' + esc (T ('lc')) + ' <input type="number" class="lpc" min="0" max="99" step="1" style="width:64px"></label><label title="' + esc (T ('ncol_tip')) + '">' + esc (T ('ncol')) + ' <select class="ncs">' + [1, 2, 3, 4, 5, 6].map ( function ( n ) { return '<option value="' + n + '">' + (n === 1 ? esc (T ('ncol_1')) : n + esc (T ('ncol_u'))) + '</option>'; }).join ('') + '</select></label><label><input type="checkbox" class="trk">' + esc (T ('track')) + '</label><label><input type="checkbox" class="lbs">' + esc (T ('labels')) + '</label><label><input type="checkbox" class="ask">' + esc (T ('askname')) + '</label><label><input type="checkbox" class="flw">' + esc (T ('follow')) + '</label><label><input type="checkbox" class="snp">' + esc (T ('snap')) + '</label><label><input type="checkbox" class="zcs">' + esc (T ('zc')) + '</label><label><input type="checkbox" class="sls">' + esc (T ('sil')) + '</label><label><input type="checkbox" class="rpl">' + esc (T ('ripple')) + '</label><label><input type="checkbox" class="rcl">' + esc (T ('repl_c')) + '</label></div></div>';
+			'<div class="pk_mp_l"><table><thead><tr><th class="c"><input type="checkbox" class="hck" title="' + esc (T ('all_ck')) + '"></th><th>#</th><th class="k"></th><th>' + esc (T ('c_name')) + '</th><th class="tm">' + esc (T ('c_time')) + '</th><th class="en">' + esc (T ('c_end')) + '</th><th class="ln">' + esc (T ('c_len')) + '</th><th class="nt">' + esc (T ('c_note')) + '</th><th title="' + esc (T ('c_type')) + '">\u25C7</th><th title="' + esc (T ('lock')) + '">\uD83D\uDD12</th></tr></thead><tbody></tbody></table><div class="pk_mp_e" style="display:none">' + esc (T ('empty')) + '</div></div>' +
+			'</div>' +
+			'<div class="pk_mp_pg pk_mp_ps"><div class="pk_mp_o"><div class="pk_mp_cg"><span>' + esc (T ('cols')) + '</span><label><input type="checkbox" class="cc" data-c="dk">' + esc (T ('c_dot')) + '</label><label><input type="checkbox" class="cc" data-c="tm">' + esc (T ('c_time')) + '</label><label><input type="checkbox" class="cc" data-c="en">' + esc (T ('c_end')) + '</label><label><input type="checkbox" class="cc" data-c="ln">' + esc (T ('c_len')) + '</label><label><input type="checkbox" class="cc" data-c="nt">' + esc (T ('c_note')) + '</label></div><label>' + esc (T ('prec')) + ' <select class="prc"><option value="0">' + esc (T ('p0')) + '</option><option value="1">' + esc (T ('p1')) + '</option><option value="2">' + esc (T ('p2')) + '</option><option value="3">' + esc (T ('p3')) + '</option></select></label><label><input type="checkbox" class="jpl">' + esc (T ('jp')) + '</label><label>' + esc (T ('pm')) + ' <select class="pmm"><option value="off">' + esc (T ('pm_off')) + '</option><option value="stop">' + esc (T ('pm_stop')) + '</option><option value="next">' + esc (T ('pm_next')) + '</option></select></label><label>' + esc (T ('pm_pre')) + ' <input type="number" class="pmp" min="0" max="5" step="0.1" style="width:64px"></label><label>' + esc (T ('pm_max')) + ' <input type="number" class="pmx" min="0" max="600" step="1" style="width:64px"></label><label>' + esc (T ('lc')) + ' <input type="number" class="lpc" min="0" max="99" step="1" style="width:64px"></label><label title="' + esc (T ('ncol_tip')) + '">' + esc (T ('ncol')) + ' <select class="ncs">' + [1, 2, 3, 4, 5, 6].map ( function ( n ) { return '<option value="' + n + '">' + (n === 1 ? esc (T ('ncol_1')) : n + esc (T ('ncol_u'))) + '</option>'; }).join ('') + '</select></label><label><input type="checkbox" class="trk">' + esc (T ('track')) + '</label><label><input type="checkbox" class="lbs">' + esc (T ('labels')) + '</label><label><input type="checkbox" class="ask">' + esc (T ('askname')) + '</label><label><input type="checkbox" class="flw">' + esc (T ('follow')) + '</label><label><input type="checkbox" class="snp">' + esc (T ('snap')) + '</label><label><input type="checkbox" class="zcs">' + esc (T ('zc')) + '</label><label><input type="checkbox" class="sls">' + esc (T ('sil')) + '</label><label><input type="checkbox" class="rpl">' + esc (T ('ripple')) + '</label><label><input type="checkbox" class="rcl">' + esc (T ('repl_c')) + '</label><label><input type="checkbox" class="fsy">' + esc (T ('fsync')) + '</label></div></div>';
 		d.body.appendChild (el);
 
-		titleEl = el.querySelector ('.pk_mp_h b');
+		titleEl = el.querySelector ('.pk_mp_tabs button');
 		body = el.querySelector ('tbody');
 		boxEl = el.querySelector ('.pk_mp_l');
 		headCk = el.querySelector ('.hck');
@@ -350,7 +425,7 @@
 		var hd = el.querySelector ('.pk_mp_h');
 
 		hd.addEventListener ('pointerdown', function ( e ) {
-			if ((e.button !== undefined && e.button !== 0) || (e.target.closest && e.target.closest ('.pk_mp_x,.pk_mp_dk'))) return ;
+			if ((e.button !== undefined && e.button !== 0) || (e.target.closest && e.target.closest ('.pk_mp_x,.pk_mp_dk,.pk_mp_tabs button'))) return ;
 			e.preventDefault ();
 			var sx = e.clientX, sy = e.clientY, r0 = el.getBoundingClientRect (), started = applied === 'f', dx = sx - r0.left, dy = sy - r0.top, zone = null;
 			try { hd.setPointerCapture (e.pointerId); } catch (er) {}
@@ -389,9 +464,12 @@
 			hd.addEventListener ('pointercancel', up);
 		});
 
+		hd.querySelector ('.pk_mp_dk').addEventListener ('keydown', function ( e ) {
+			if (e.key === 'Enter' || e.key === ' ') { e.preventDefault (); e.stopPropagation (); this.click (); }
+		});
 		hd.querySelector ('.pk_mp_dks').addEventListener ('click', function ( e ) {
 			var a = e.target.closest && e.target.closest ('.pk_mp_dk');
-			if (a) setMode (a.getAttribute ('data-d'));
+			if (a) setMode (DK_NEXT[mode] || 'f');
 		});
 
 		el.addEventListener ('pointerup', function () { savePos (); });	/* 拉右下角調整大小後也記住（只記浮動狀態） */
@@ -445,6 +523,13 @@
 		return ids ().filter ( function ( id ) { return checked[ id ]; });
 	}
 
+	/* 點清單選標記：跳到該標記；若是區間標記，同時把波形選取設為該區間 */
+	function pick ( id ) {
+		var m = M (), x = m.list ().filter ( function ( k ) { return k.id === id; })[0];
+		m.select (id);
+		if (x && x.end > x.time) m.selectRange (id);
+	}
+
 	function noAudio () { OneUp (T ('no_audio'), 1300); }
 
 	function doAction ( a ) {
@@ -459,6 +544,11 @@
 			if (!list.length) { OneUp (T ('none_checked'), 1300); return ; }
 			checked = {};
 			m.removeMany (list);
+		}
+		else if (a === 'clr') { checked = {}; sig = ''; refresh (); }
+		else if (a === 'selall') {
+			visIds ().forEach ( function ( id ) { checked[ id ] = 1; });
+			sig = ''; refresh ();
 		}
 		else if (a === 'rng') {
 			if (!r) { OneUp (T ('need_sel'), 1300); return ; }
@@ -895,8 +985,10 @@
 		el.querySelector ('.pk_mp_x').addEventListener ('click', close);
 
 		el.querySelector ('.pk_mp_tb').addEventListener ('click', function ( e ) {
-			var a = e.target.getAttribute && e.target.getAttribute ('data-a');
-			if (a) doAction (a);
+			var t = e.target.closest && e.target.closest ('[data-a]'), a = t && t.getAttribute ('data-a');
+			if (!a) return ;
+			closeMenu ();
+			doAction (a);
 		});
 
 		headCk.addEventListener ('change', function () {
@@ -907,34 +999,80 @@
 			refresh ();
 		});
 
-		el.querySelector ('.flt').addEventListener ('change', function () {
-			flt = this.value;
-			try { w.localStorage.setItem (FLT_KEY, flt); } catch (e) {}
-			sig = '';
-			refresh ();
+
+		/* 下拉選單（編輯、類型篩選）：點外面、按 Esc、執行完都會收起來 */
+		var mb = el.querySelector ('.pk_mp_mb'), mn = el.querySelector ('.pk_mp_menu:not(.pk_mp_fm)');
+		var fb = el.querySelector ('.pk_mp_fb'), fm = el.querySelector ('.pk_mp_fm');
+		var pops = [{b: mb, m: mn}, {b: fb, m: fm}];
+		function closeMenu () {
+			pops.forEach ( function ( q ) { q.m.classList.remove ('on'); q.b.setAttribute ('aria-expanded', 'false'); });
+		}
+		function togglePop ( q ) {
+			var was = q.m.classList.contains ('on');
+			closeMenu ();
+			if (was) return ;
+			q.m.classList.add ('on');
+			q.b.setAttribute ('aria-expanded', 'true');
+			var room = el.getBoundingClientRect ().bottom - q.b.getBoundingClientRect ().bottom - 10;
+			q.m.style.maxHeight = Math.max (120, room) + 'px';
+		}
+		pops.forEach ( function ( q ) {
+			q.b.addEventListener ('click', function ( e ) { e.stopPropagation (); togglePop (q); });
+		});
+		d.addEventListener ('mousedown', function ( e ) {
+			pops.forEach ( function ( q ) {
+				if (q.m.classList.contains ('on') && !q.m.contains (e.target) && !q.b.contains (e.target)) closeMenu ();
+			});
+		}, true);
+		el.addEventListener ('keydown', function ( e ) {
+			if (e.key !== 'Escape') return ;
+			pops.forEach ( function ( q ) {
+				if (q.m.classList.contains ('on')) { e.stopPropagation (); closeMenu (); q.b.focus (); }
+			});
 		});
 
-		var tbx = el.querySelector ('.pk_mp_tb'), mb = el.querySelector ('.pk_mp_mb'), mbt = mb.textContent.replace (/\s*\u25B8$|\s*\u25BE$/, '');
-		function setMore ( v, keep ) {
-			tbx.classList.toggle ('pk_more', v);
-			mb.setAttribute ('aria-expanded', v ? 'true' : 'false');
-			mb.textContent = mbt + (v ? ' \u25BE' : ' \u25B8');
-			if (!keep) try { w.localStorage.setItem ('pk_mp_more', v ? '1' : '0'); } catch (e) {}
+		/* 類型篩選：每個類型一個核取方塊，可複選 */
+		function saveFlt () {
+			if (!FLTS.some ( function ( k ) { return flt[k]; })) FLTS.forEach ( function ( k ) { flt[k] = 1; });	/* 全部取消＝回到全部顯示 */
+			try { w.localStorage.setItem (FLT_KEY, JSON.stringify (flt)); } catch (e) {}
+			applyViewFilter ();
+			sig = '';
+			refresh ();
 		}
-		var mv = false; try { mv = w.localStorage.getItem ('pk_mp_more') === '1'; } catch (e) {}
-		setMore (mv, true);
-		mb.addEventListener ('click', function () { setMore (!tbx.classList.contains ('pk_more')); });
+		fm.addEventListener ('change', function ( e ) {
+			var t = e.target;
+			if (t.classList.contains ('fa')) FLTS.forEach ( function ( k ) { flt[k] = t.checked ? 1 : 0; });
+			else if (t.classList.contains ('fk')) flt[ t.getAttribute ('data-k') ] = t.checked ? 1 : 0;
+			else return ;
+			saveFlt ();
+		});
 
-		var ob = el.querySelector ('.pk_mp_ob'), of = el.querySelector ('.pk_mp_f'), obt = ob.textContent.replace (/\s*\u25B8$|\s*\u25BE$/, '');
-		function setOpts ( v, keep ) {
-			of.classList.toggle ('pk_open', v);
-			ob.setAttribute ('aria-expanded', v ? 'true' : 'false');
-			ob.textContent = obt + (v ? ' \u25BE' : ' \u25B8');
-			if (!keep) try { w.localStorage.setItem ('pk_mp_opt', v ? '1' : '0'); } catch (e) {}
+		var fsy = el.querySelector ('.fsy');
+		fsy.checked = fsync;
+		fsy.addEventListener ('change', function () {
+			fsync = fsy.checked;
+			try { w.localStorage.setItem (FS_KEY, fsync ? '1' : '0'); } catch (e) {}
+			applyViewFilter ();
+		});
+
+		/* 分頁：清單／設定（記住上次停在哪一頁） */
+		var tabs = el.querySelectorAll ('.pk_mp_tabs button');
+		function setTab ( t ) {
+			var i;
+			t = t === 's' ? 's' : 'l';
+			el.classList.toggle ('pk_tab_l', t === 'l');
+			el.classList.toggle ('pk_tab_s', t === 's');
+			for (i = 0; i < tabs.length; ++i) {
+				var on = tabs[i].getAttribute ('data-t') === t;
+				tabs[i].classList.toggle ('on', on);
+				tabs[i].setAttribute ('aria-selected', on ? 'true' : 'false');
+			}
+			closeMenu ();
+			try { w.localStorage.setItem ('pk_mp_tab', t); } catch (e) {}
 		}
-		var ov = false; try { ov = w.localStorage.getItem ('pk_mp_opt') === '1'; } catch (e) {}
-		setOpts (ov, true);
-		ob.addEventListener ('click', function () { setOpts (!of.classList.contains ('pk_open')); });
+		for (var ti = 0; ti < tabs.length; ++ti) tabs[ti].addEventListener ('click', function () { setTab (this.getAttribute ('data-t')); });
+		var tv = 'l'; try { tv = w.localStorage.getItem ('pk_mp_tab') || 'l'; } catch (e) {}
+		setTab (tv);
 		var trk = el.querySelector ('.trk');
 		trk.checked = !!M ().track ();
 		trk.addEventListener ('change', function () { M ().track (trk.checked); });
@@ -1015,7 +1153,7 @@
 			if (e.target.classList.contains ('pk_mp_dot')) { M ().colorUi (id); return ; }
 			if (e.target.classList.contains ('ty')) { M ().cycleType (id); return ; }
 			if (e.target.classList.contains ('lk')) { var cur = M ().list ().filter ( function ( x ) { return x.id === id; })[0]; cur && M ().setLocked (id, !cur.locked); return ; }
-			M ().select (id);
+			pick (id);
 		});
 
 		body.addEventListener ('dblclick', function ( e ) {
@@ -1052,7 +1190,7 @@
 			if (!list.length) return ;
 			i = list.indexOf (act);
 			i = k === 'ArrowUp' ? Math.max (0, (i < 0 ? 0 : i) - 1) : Math.min (list.length - 1, i + 1);
-			m.select (list[i]);
+			pick (list[i]);
 		}
 		else return ;
 		e.preventDefault ();
@@ -1060,12 +1198,36 @@
 		e.stopImmediatePropagation && e.stopImmediatePropagation ();
 	}
 
-	function setOff ( a, off ) { var b = el.querySelector ('[data-a="' + a + '"]'); if (b) b.classList.toggle ('off', !!off); }
+	function setOff ( a, off ) { var b = el.querySelectorAll ('[data-a="' + a + '"]'), i; for (i = 0; i < b.length; ++i) b[i].classList.toggle ('off', !!off); }
+	var lastSel = -1;
 	function syncBtns () {
-		var m = M (), n = checkedIds ().length, r = m.region ? m.region () : null;
-		setOff ('del', n < 1); setOff ('mrg', n < 2);
+		var m = M (), n = checkedIds ().length, r = m.region ? m.region () : null, tb = el.querySelector ('.pk_mp_tb');
+		/* 有勾選才出現「選取操作列」（刪除、合併…） */
+		tb.classList.toggle ('pk_mp_has', n > 0);
+		if (n !== lastSel) {
+			lastSel = n;
+			el.querySelector ('.pk_mp_sn').textContent = T ('sel_n', {n: n});
+		}
+		el.querySelector ('[data-a="selall"]').style.display = n < visIds ().length ? '' : 'none';
+		setOff ('mrg', n < 2);
 		setOff ('in', !r); setOff ('out', !r); setOff ('mkr', !r); setOff ('rng', !r);
 		setOff ('tosel', !m.active ());
+	}
+
+	/* 類型篩選按鈕文字、核取方塊與各類型數量 */
+	function fltUi ( list ) {
+		var cnt = {normal: 0, range: 0, chapter: 0, loop: 0}, on = FLTS.filter ( function ( k ) { return flt[k]; }), b = el.querySelector ('.pk_mp_fb'), i, ks;
+		for (i = 0; i < list.length; ++i) ++cnt[ kindOf (list[i]) ];
+		b.textContent = (on.length === FLTS.length ? T ('flt_all') : on.length === 1 ? T ('flt_' + on[0]) : T ('flt_n', {n: on.length})) + ' \u25BE';
+		b.classList.toggle ('on', on.length !== FLTS.length);
+		ks = el.querySelectorAll ('.pk_mp_fm .fk');
+		for (i = 0; i < ks.length; ++i) {
+			ks[i].checked = !!flt[ ks[i].getAttribute ('data-k') ];
+			ks[i].parentNode.querySelector ('em').textContent = cnt[ ks[i].getAttribute ('data-k') ];
+		}
+		var fa = el.querySelector ('.pk_mp_fm .fa');
+		fa.checked = on.length === FLTS.length;
+		fa.indeterminate = on.length > 0 && on.length < FLTS.length;
 	}
 
 	function refresh () {
@@ -1074,11 +1236,12 @@
 		if (!m) return ;
 		syncBtns ();
 		var list = m.list (), act = m.active (), durr = m.duration (), ctx = m.ctx ();
-		var next = ctx + '|' + flt + '|' + prec + '|' + act + '|' + durr.toFixed (3) + '|' + list.map ( function ( x ) {
+		var next = ctx + '|' + fltSig () + '|' + prec + '|' + act + '|' + durr.toFixed (3) + '|' + list.map ( function ( x ) {
 			return x.id + ',' + x.time.toFixed (4) + ',' + x.name + ',' + x.color + ',' + (x.locked ? 'L' : '') + (x.type || '') + (x.end ? ',' + x.end.toFixed (4) : '') + (checked[x.id] ? 1 : 0) + ',' + (x.note || '');
 		}).join (';');
 		if (next === sig) return ;
 		sig = next;
+		fltUi (list);
 
 		var i, h = '', len, tot = 0, ck, shown = 0;
 		for (i = 0; i < list.length; ++i) {
@@ -1108,10 +1271,10 @@
 		emp.textContent = list.length ? T ('empty_flt') : T ('empty');
 		headCk.checked = shown > 0 && tot === shown;
 		headCk.indeterminate = tot > 0 && tot < shown;
-		titleEl.textContent = T ('title') + ' (' + (shown === list.length ? list.length : shown + '/' + list.length) + ')';
+		titleEl.innerHTML = esc (T ('tab_list')) + '<i class="pk_mp_cnt">' + (shown === list.length ? list.length : shown + '/' + list.length) + '</i>';
 		var tag = el.querySelector ('.pk_mp_h em');
 		if (ctx === 'mt') {
-			if (!tag) { tag = d.createElement ('em'); titleEl.parentNode.insertBefore (tag, titleEl.nextSibling); }
+			if (!tag) { tag = d.createElement ('em'); var tb_ = titleEl.parentNode; tb_.parentNode.insertBefore (tag, tb_.nextSibling); }
 			tag.textContent = T ('mt');
 		}
 		else if (tag) tag.parentNode.removeChild (tag);
@@ -1133,10 +1296,12 @@
 		if (!el) build ();
 		el.style.display = 'flex';
 		open_ = true;
+		applyViewFilter ();
 		applyMode ();	/* 停靠時會送 RequestResize，波形依新寬度重畫 */
 		sig = '';
 		refresh ();
 		timer = w.setInterval ( function () { refresh (); layoutDock (); }, 400 );
+		try { w.localStorage.setItem (OPEN_KEY, '1'); } catch (e) {}	/* [新增] 記住「面板開著」，重新整理後自動再開 */
 		PKAE.fireEvent ('DidToggleMarkerPanel', true);
 	}
 
@@ -1144,11 +1309,13 @@
 		if (!open_) return ;
 		savePos ();
 		open_ = false;
+		applyViewFilter ();
 		editing = false;
 		el.style.display = 'none';
 		w.clearInterval (timer);
 		showDrop (null);
 		applyMode ();
+		try { w.localStorage.setItem (OPEN_KEY, '0'); } catch (e) {}
 		PKAE.fireEvent ('DidToggleMarkerPanel', false);
 	}
 
@@ -1166,6 +1333,20 @@
 	});
 	PKAE.listenFor ('RequestResize', function () { open_ && layoutDock (); });
 
+	/* [新增] 重新整理後還原：上次離開時面板是開著的就自動再開（位置、停靠側、寬度本來就會記住）。
+	 * 標記模組還沒好時每 0.3 秒再試，最多等 10 秒 */
+	(function () {
+		var on = false, tries = 0;
+		try { on = w.localStorage.getItem (OPEN_KEY) === '1'; } catch (e) {}
+		if (!on) return ;
+		var t = w.setInterval ( function () {
+			if (open_ || ++tries > 33) { w.clearInterval (t); return ; }
+			if (!M ()) return ;
+			w.clearInterval (t);
+			open ();
+		}, 300 );
+	})();
+
 	PKAE._deps.mrkpanel = {
 		open: open, close: close, toggle: toggle, isOpen: function () { return open_; },
 		/* 停靠：dock('l'|'r'|'f')；side() 回傳目前模式 */
@@ -1177,5 +1358,4 @@
 	};
 
 })( window, document, PKAudioEditor );
-
 

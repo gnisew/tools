@@ -71,7 +71,8 @@
 			if (!overlay) {
 				overlay = d.createElement ('canvas');
 				overlay.className = 'pk_pitchcontour';
-				overlay.style.cssText = 'position:absolute;left:0;top:0;z-index:3;pointer-events:none;display:none;';
+				overlay.style.cssText = 'position:absolute;left:0;top:0;z-index:3;pointer-events:none;display:none;' +
+					'opacity:1;transition:none;';   /* [新增] opacity:1：蓋過 main.css 的「.pk_av canvas{opacity:0}」（波形淡入用），否則輪廓與格線永遠是透明的 */
 				ctx = overlay.getContext ('2d');
 
 				info = d.createElement ('div');

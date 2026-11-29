@@ -11,7 +11,11 @@
  * 前一次 v25 → v26：快取優先策略下，不改版本號的話，使用者會一直拿到舊的 JS（含這次的錄音與效果修改） */
 /* [修改] v44 → v45：ui-toolbar-layout.js 預設隱藏選取工具列與電平表，電平表預設放工具列（窄版）。 */
 /* [修改] v46 → v47：新增 import-queue.js（匯入佇列：多檔匯入、排序清單、取代／附加、檔間標記與靜音）；engine.js、drag.js、app.js、語系檔同步更新。 */
-const CACHE_NAME = 'soundit-v47';
+/* [修改] v47 → v48：新增 envelope.js、envelope-ui.js（波封工具階段 1：非破壞性波封）；wavesurfer.js、engine.js、app.js、index.html 同步更新。 */
+/* [修改] v48 → v49：波封重新整理後可還原（envelope-ui.js 新增 serialize／restore／stage、engine.js LoadDB 還原波封、local.js 記住波封與草稿存波封）。 */
+/* [修改] v49 → v50：波封階段 2：多軌片段波封（multitrack.js、amss-format.js、main.css、語系檔）。 */
+/* [修改] v50 → v51：單軌波封第一次點放頭尾錨點；多軌改用同一個波封工具列（envelope-ui.js、multitrack.js）。 */
+const CACHE_NAME = 'soundit-v51';
 
 const REQUIRED_ASSETS = [
 	'./',
@@ -57,6 +61,8 @@ const REQUIRED_ASSETS = [
 	'./zip-store.js',
 	'./batch.js',
 	'./fx-pg-eq.js',
+	'./envelope.js',
+	'./envelope-ui.js',
 	'./fx-auto.js',
 	'./timepitch-engine.js',
 	'./timepitch-worker.js',

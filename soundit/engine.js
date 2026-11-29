@@ -70,8 +70,8 @@ window.PKSampleURL = function () {
 				},
 				buttons : [
 					{ title: t('engine.open_new'), callback: function ( m ) { pick ('replace', m); } },
-					{ title: t('engine.add_in_existing'), callback: function ( m ) { pick ('append', m); } },
-					{ title: t('loading.cancel'), callback: function ( m ) { m.Destroy (); } }
+					{ title: t('engine.add_in_existing'), callback: function ( m ) { pick ('append', m); } }
+					/* [修改] 移除自訂的「取消」：PKSimpleModal 本來就會自動加一顆（modal.js），否則會出現兩個取消 */
 				],
 				body : '<p>' + t('engine.append_confirm') + '</p>' +
 					'<p style="opacity:.7;font-size:12px">' + t('engine.replace_note') + '</p>' +
@@ -254,6 +254,9 @@ window.PKSampleURL = function () {
 			var append = wavesurfer.backend._add;
 			var old_durr = wavesurfer.getDuration ();
 
+			/* [新增] 波封：載入會清掉控制點，所以先預約，載入完成後還原（e.env 沒有就代表這份紀錄沒有波封） */
+			if (!append && app.envui && app.envui.stage) app.envui.stage ( e.env || null );
+
 			PKAudioEditor.engine.wavesurfer.loadDecodedBuffer (new_buffer);
 			_compute_channels ();
 			var new_durr = wavesurfer.getDuration ();
@@ -262,6 +265,8 @@ window.PKSampleURL = function () {
 				if (!append) app.mrk.loadEd (e.markers, false);
 				else app.mrk.clearEd (false);
 			}
+			/* [新增] 保險：這次載入若沒有觸發 DidLoadFile，在這裡補套用波封 */
+			if (!append && app.envui && app.envui.flushStage) app.envui.flushStage ();
 
 			if (!append) app.fireEvent ('RequestSeekTo', 0);
 			else {
@@ -271,6 +276,8 @@ window.PKSampleURL = function () {
 						end:new_durr,
 						id:'t'
 					});
+					/* [新增] 附加後游標放在新片段的左邊界 */
+					app.fireEvent ('RequestSeekTo', new_durr > 0 ? old_durr / new_durr : 0);
 			}
 
 		};
@@ -481,6 +488,8 @@ window.PKSampleURL = function () {
 
 			function startDownload ( mt_buffer ) {
 				if (canceled) return ;
+				/* [新增] 波封開啟時，匯出的是「套用波封後」的副本（所聽即所得）；原始音訊不動 */
+				var env_buf = (!mt_buffer && app.envui && app.envui.Baked) ? app.envui.Baked () : null;
 				AudioUtils.DownloadFile ( name, format, kbps, mt_buffer ? false : selection, stereo, bit_depth, dither, function ( val ) {
 					if (val === 'done')
 					{
@@ -489,7 +498,7 @@ window.PKSampleURL = function () {
 					}
 					else
 						app.fireEvent ('DidProgressModal', val);
-				}, mt_buffer, target_rate, null, tag, loud);
+				}, mt_buffer || env_buf, target_rate, null, tag, loud);	/* [修改] 原本是 mt_buffer */
 			}
 		}
 		/* [新增] 依區段分別匯出，全部打包成一個 zip
@@ -559,6 +568,7 @@ window.PKSampleURL = function () {
 					if (canceled) return ;
 					if (mt && !mt_buffer) { ++i; setTimeout ( next, 0 ); return ; }
 
+					var env_buf = (!mt_buffer && app.envui && app.envui.Baked) ? app.envui.Baked () : null;	/* [新增] */
 					AudioUtils.DownloadFile ( names[ i ], format, kbps, mt_buffer ? false : sel, stereo, bit_depth, dither, function ( val ) {
 						if (canceled) return ;
 						if (val === 'done') {
@@ -569,7 +579,7 @@ window.PKSampleURL = function () {
 						}
 						else
 							app.fireEvent ('DidProgressModal', ((i + val / 100) / segs.length * 100) >> 0);
-					}, mt_buffer, target_rate, function ( blob ) {
+					}, mt_buffer || env_buf, target_rate, function ( blob ) {	/* [修改] 原本是 mt_buffer */
 						files.push ({ name: names[ i ], blob: blob });
 					}, tags && tags[ i ], loud);
 				};
@@ -1175,7 +1185,7 @@ window.PKSampleURL = function () {
 		 app.listenFor ('RequestRegionClear', function () {
 			wavesurfer.regions.clear();
 		 });
-		 app.listenFor ('RequestRegionSet', function ( start, end ) {
+		 app.listenFor ('RequestRegionSet', function ( start, end, exact ) {
 			if (!q.is_ready) return ;
 
 			if (start === undefined) {
@@ -1187,7 +1197,7 @@ window.PKSampleURL = function () {
 			var dur = wavesurfer.getDuration ();
 			start = Math.max (0, Math.min (dur, +start || 0));
 			end = Math.max (0, Math.min (dur, +end || 0));
-			if (snap_sel && wavesurfer.SnapTime) {
+			if (snap_sel && wavesurfer.SnapTime && !exact) {	/* [修改] exact：標記範圍要精準對齊，不吸附到零交越點 */
 				start = wavesurfer.SnapTime (start);
 				end = wavesurfer.SnapTime (end);
 			}
@@ -1365,6 +1375,7 @@ window.PKSampleURL = function () {
 				start,
 				end
 			);
+			app.fireEvent ('RequestEnvelopeRemap', start, end, 0);	/* [新增] 波封控制點跟著位移（at, 刪除長度, 插入長度） */
 			wavesurfer.regions.clear();
 
 			var tmp = (start - 0.03);
@@ -1434,6 +1445,7 @@ window.PKSampleURL = function () {
 				offset,
 				AudioUtils.MakeSilence ( silence_duration )
 			);
+			app.fireEvent ('RequestEnvelopeRemap', offset, 0, silence_duration);	/* [新增] */
 
 			wavesurfer.regions.clear();
 			wavesurfer.regions.add({
@@ -1469,6 +1481,7 @@ window.PKSampleURL = function () {
 
 				handleStateInline ( offset );
 				dims = AudioUtils.Insert ( offset, copy_buffer );
+				app.fireEvent ('RequestEnvelopeRemap', offset, 0, copy_buffer.duration || 0);	/* [新增] */
 			}
 			else {
 				var start = q.TrimTo (region.start, 3);
@@ -1481,6 +1494,7 @@ window.PKSampleURL = function () {
 					end,
 					copy_buffer
 				);
+				app.fireEvent ('RequestEnvelopeRemap', start, end, copy_buffer.duration || 0);	/* [新增] */
 			}
 
 			wavesurfer.regions.clear();
@@ -3850,6 +3864,18 @@ window.PKSampleURL = function () {
 
 					queueViewportDraw ();
 				}
+			});
+
+			/* [新增] 直接指定畫面範圍（重新整理後還原縮放用）：left＝畫面最左邊的時間（秒）、vis＝畫面涵蓋的長度（秒） */
+			app.listenFor ('RequestViewSet', function ( left, vis ) {
+				var wv = wavesurfer, dur = wv.getDuration ();
+				if (!q.is_ready || !dur) return ;
+				vis = +vis;
+				if (!( vis > 0.5 ) || vis >= dur) return ;
+				wv.ZoomFactor = dur / vis;
+				wv.VisibleDuration = vis;
+				wv.LeftProgress = Math.max (0, Math.min (dur - vis, +left || 0));
+				queueViewportDraw ();
 			});
 
 		/* [新增] 手型拖曳：中鍵、或 Alt＋左鍵，按住拖曳＝左右移動畫面（原本只有右鍵）。

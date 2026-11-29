@@ -139,7 +139,7 @@
 				},
 				{
 					name: t('view.freq_analyser'),
-					action: function () { app.fireEvent ('RequestShowFreqAn', 'eq', [1]); },
+					action: function () { app.fireEvent ('RequestShowFreqAn', 'eq', [1, 1]); },
 					setup: function ( obj ) {
 						app.listenFor ('DidToggleFreqAn', function ( url, val ) {
 							if (url !== 'eq') return ;
@@ -151,7 +151,7 @@
 				},
 				{
 					name: t('view.spectrum_analyser'),
-					action: function () { app.fireEvent ('RequestShowFreqAn', 'sp', [1]); },
+					action: function () { app.fireEvent ('RequestShowFreqAn', 'sp', [1, 1]); },
 					setup: function ( obj ) {
 						app.listenFor ('DidToggleFreqAn', function ( url, val ) {
 							if (url !== 'sp') return ;
@@ -212,6 +212,7 @@
 						tlPanel ( 'actions' ),
 						tlPanel ( 'selection' ),
 						tlPanel ( 'meter' ),	/* [新增] 電平表：顯示／隱藏 */
+						tlPanel ( 'envelope' ),	/* [新增] 波封工具列：顯示＝啟用波封工具 */
 						{ name:'---' },
 						/* [修改] 桌面版固定精簡：不再有「排列」選項。時間／選取預設最精簡，要看更多就往右加寬／加橫向文字 */
 						tlItem ( tf ('view.tb_tm_hx', '時間：往右加顯示滑鼠位置時間', 'Time: add hover time (right)'), function ( T ) { return T.tmShow ('h'); }, function ( T ) { T.tmToggle ('h'); } ),
@@ -237,4 +238,3 @@
 	PKAE._deps._menuView = _menuView;
 
 })( window, document, PKAudioEditor );
-

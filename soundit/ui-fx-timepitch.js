@@ -28,6 +28,17 @@
 	function esc ( s ) { return String ( s ).replace ( /[&<>"]/g, function ( c ) {
 		return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ c ]; } ); }
 
+	/* [新增] 停靠（dock）：'f' 浮動（置中對話框）、'l' 左側、'r' 右側。模式與寬度記在 localStorage（pk_tp_dock、pk_tp_dw） */
+	var DK_KEY = 'pk_tp_dock', DW_KEY = 'pk_tp_dw', DW_DEF = 420, DW_MIN = 320, EDGE = 72;
+	var dMode = (function () { try { var v = w.localStorage.getItem ( DK_KEY ); return v === 'l' || v === 'r' ? v : 'f'; } catch (e) { return 'f'; } })();
+	var dW = (function () { try { var v = parseInt ( w.localStorage.getItem ( DW_KEY ), 10 ); return v > 0 ? v : DW_DEF; } catch (e) { return DW_DEF; } })();
+	var DK_SVG = {
+		l: '<rect x="1" y="1" width="5" height="10" fill="currentColor"/>',
+		r: '<rect x="10" y="1" width="5" height="10" fill="currentColor"/>',
+		f: '<rect x="4.5" y="3.5" width="7" height="5" fill="none" stroke="currentColor"/>'
+	};
+	var DK_NEXT = { f: 'r', r: 'l', l: 'f' };       /* 點一下依序切換：浮動 → 右側 → 左側 → 浮動 */
+
 	var PRESETS = [
 		/* 名稱（中, 英）、速度倍率、半音、連動 */
 		[ '— 預設 —', '— Presets —', 1, 0, false ],
@@ -187,14 +198,33 @@
 		var modal_name = 'modalfx';
 		var modal_esc_key = modal_name + 'tpesc';
 
+		/* [新增] 重新整理後還原面板（做法同「聲調轉換」）：記住「面板開著」（localStorage: pk_tp_open），
+		 * 頁面剛開起 20 秒內、第一次載入完音訊（自動還原上次音訊）時重新開啟。使用者按 ✕／套用關掉就不再還原；多軌模式不還原 */
+		var OPEN_KEY = 'pk_tp_open', tpOpen = false, booting = false, bootAt = Date.now (), booted = false;
+		function say ( msg, ms ) { if (!booting) OneUp ( msg, ms ); }      /* [新增] 還原開啟時不彈「選取範圍太短」等提示 */
+		function bootOpen () {
+			if (booted) return ;
+			booted = true;
+			var on = false;
+			try { on = w.localStorage.getItem ( OPEN_KEY ) === '1'; } catch (e) {}
+			if (!on || tpOpen || Date.now () - bootAt > 20000) return ;
+			w.setTimeout ( function () {      /* 等選取範圍、游標還原完再開，才讀得到同一段選取 */
+				if (tpOpen || ( app.multitrack && app.multitrack.IsOn && app.multitrack.IsOn () )) return ;
+				booting = true;
+				try { app.fireEvent ( 'RequestActionFXUI_TimePitch' ); } catch (e) { console.error ( e ); }
+				booting = false;
+			}, 500 );
+		}
+		app.listenFor ( 'DidLoadFile', bootOpen );
+
 		function util () { return app.engine && app.engine.FXPreviewHost; }
 		function wv () { return app.engine && app.engine.wavesurfer; }
 
 		app.listenFor ('RequestActionFXUI_TimePitch', function ( arg ) {
 			var wavesurfer = wv (), AU = util ();
 			var mt = app.multitrack;
-			if (mt && mt.IsOn && mt.IsOn ()) return OneUp ( tf ('tp.single_only', '「時間與音高」目前僅支援單軌編輯', 'Time & Pitch currently supports single-track editing only'), 1800 );
-			if (!wavesurfer || !wavesurfer.backend || !wavesurfer.backend.buffer || !AU) return OneUp ( tf ('uifx.load_first', '請先載入音訊', 'Load audio first'), 1200 );
+			if (mt && mt.IsOn && mt.IsOn ()) return say ( tf ('tp.single_only', '「時間與音高」目前僅支援單軌編輯', 'Time & Pitch currently supports single-track editing only'), 1800 );
+			if (!wavesurfer || !wavesurfer.backend || !wavesurfer.backend.buffer || !AU) return say ( tf ('uifx.load_first', '請先載入音訊', 'Load audio first'), 1200 );
 
 			app.fireEvent ('RequestPause');
 
@@ -203,7 +233,7 @@
 			var region = wavesurfer.regions.list[0];
 			var selStart = region ? region.start : 0;
 			var selDur = region ? region.end - region.start : buf0.duration;
-			if (!(selDur > 0.01)) return OneUp ( tf ('tp.too_short', '選取範圍太短', 'Selection too short'), 1200 );
+			if (!(selDur > 0.01)) return say ( tf ('tp.too_short', '選取範圍太短', 'Selection too short'), 1200 );
 
 			/* ---------- 狀態 ---------- */
 			var S = { tempo: 1, semis: 0, link: false, mode: 'speech', formant: false, fshift: 0 };
@@ -229,111 +259,106 @@
 				return '<option value="' + i + '">' + esc ( tf ('tp.cpre' + i, p[0], p[1]) ) + '</option>';
 			}).join ('');
 
-			var row = 'class="pk_row" style="border:none;display:flex;align-items:center;gap:8px;flex-wrap:wrap"';
-			var lab = 'style="min-width:92px"';
-			var num = 'style="width:74px"';
+			/* [修改] 版面改成「分區標題＋標籤欄／控制欄」兩欄格狀（樣式在 main.css 的 .pk_tpx）。
+			 * 所有 data-k 名稱與控制項類型都沒變，後面的事件綁定不受影響。 */
+			function H ( txt, extra ) { return '<div class="tp_h"><span>' + txt + '</span>' + (extra || '') + '</div>'; }
+			function R ( label, inner, k ) { return '<div class="tp_r"' + (k ? ' data-k="' + k + '"' : '') + '><label class="tp_l">' + label + '</label><div class="tp_c">' + inner + '</div></div>'; }
+			function B ( k, txt ) { return '<a class="pk_modal_a_bottom tp_b" data-k="' + k + '">' + txt + '</a>'; }
+			function N ( k, attrs ) { return '<input type="number" class="tp_n" data-k="' + k + '" ' + attrs + '>'; }
+			function S_ ( k, inner, cls ) { return '<select data-k="' + k + '"' + (cls ? ' class="' + cls + '"' : '') + '>' + inner + '</select>'; }
+			function SL ( k, attrs, id ) { return '<input type="range" class="pk_horiz" data-k="' + k + '"' + (id ? ' id="' + id + '"' : '') + ' ' + attrs + '>'; }
+			function U ( txt ) { return '<span class="tp_u">' + txt + '</span>'; }
+			function V ( k ) { return '<span class="pk_val" data-k="' + k + '"></span>'; }
+			function CK ( k, txt ) { return '<label class="tp_ck"><input type="checkbox" data-k="' + k + '"><span>' + txt + '</span></label>'; }
+			var SEC = tf ('tp.sec', '秒', 'sec');
+
 			var body =
-				'<div ' + row + '><label ' + lab + '>' + tf ('tp.mode', '模式', 'Mode') + '</label>' +
-					'<select data-k="link"><option value="0">' + tf ('tp.m_indep', '獨立：變速不變調／變調不變速', 'Independent: speed and pitch separate') + '</option>' +
-					'<option value="1">' + tf ('tp.m_tape', '連動：磁帶式（速度與音高同時變）', 'Linked: tape style (speed and pitch together)') + '</option></select></div>' +
+				H ( tf ('tp.sec_basic', '基本', 'Basic') ) +
+				R ( tf ('tp.mode', '模式', 'Mode'),
+					S_ ('link', '<option value="0">' + tf ('tp.m_indep', '獨立：變速不變調／變調不變速', 'Independent: speed and pitch separate') + '</option>' +
+						'<option value="1">' + tf ('tp.m_tape', '連動：磁帶式（速度與音高同時變）', 'Linked: tape style (speed and pitch together)') + '</option>') ) +
+				R ( tf ('tp.quality', '音質', 'Quality'),
+					S_ ('mode', '<option value="speech">' + tf ('tp.q_speech', '人聲／說話', 'Speech / vocals') + '</option>' +
+						'<option value="mixed">' + tf ('tp.q_mixed', '通用（相位聲碼器）', 'General (phase vocoder)') + '</option>' +
+						'<option value="music">' + tf ('tp.q_music', '音樂／和聲（相位聲碼器，長窗）', 'Music / harmony (phase vocoder, long)') + '</option>' +
+						'<option value="perc">' + tf ('tp.q_perc', '打擊樂／節奏', 'Percussive / rhythmic') + '</option>') ) +
+				R ( tf ('tp.presets', '預設', 'Preset'), S_ ('preset', presetOpts) ) +
 
-				'<div ' + row + '><label ' + lab + '>' + tf ('tp.quality', '音質', 'Quality') + '</label>' +
-					'<select data-k="mode"><option value="speech">' + tf ('tp.q_speech', '人聲／說話', 'Speech / vocals') + '</option>' +
-					'<option value="mixed">' + tf ('tp.q_mixed', '通用（相位聲碼器）', 'General (phase vocoder)') + '</option>' +
-					'<option value="music">' + tf ('tp.q_music', '音樂／和聲（相位聲碼器，長窗）', 'Music / harmony (phase vocoder, long)') + '</option>' +
-					'<option value="perc">' + tf ('tp.q_perc', '打擊樂／節奏', 'Percussive / rhythmic') + '</option></select>' +
-					'<select data-k="preset" style="margin-left:auto">' + presetOpts + '</select></div>' +
+				H ( tf ('tp.sec_time', '時間', 'Time') ) +
+				R ( tf ('tp.speed', '速度', 'Speed'),
+					SL ('tempo_r', 'min="-1.386" max="1.386" step="0.001" value="0"', 'pk_tp_tempo') + N ('tempo_n', 'min="25" max="400" step="0.1" value="100"') + U ('%') ) +
+				R ( tf ('tp.length', '目標長度', 'Target length'),
+					N ('len_n', 'min="0.05" step="0.01"') + U ( SEC ) + V ('len_info') ) +
+				R ( 'BPM',
+					N ('bpm_from', 'min="20" max="400" step="0.1" placeholder="' + tf ('tp.bpm_now', '目前', 'now') + '"') + U ('→') +
+					N ('bpm_to', 'min="20" max="400" step="0.1" placeholder="' + tf ('tp.bpm_target', '目標', 'target') + '"') +
+					B ('bpm_detect', tf ('tp.detect', '偵測', 'Detect')) + V ('bpm_info') ) +
 
-				'<div ' + row + '><label ' + lab + '>' + tf ('tp.speed', '速度', 'Speed') + '</label>' +
-					'<input type="range" class="pk_horiz" data-k="tempo_r" id="pk_tp_tempo" min="-1.386" max="1.386" step="0.001" value="0" style="flex:1;min-width:120px">' +
-					'<input type="number" data-k="tempo_n" min="25" max="400" step="0.1" value="100" ' + num + '>%</div>' +
+				H ( tf ('tp.sec_pitch', '音高', 'Pitch') ) +
+				R ( tf ('tp.key', '調性', 'Key'),
+					S_ ('key_from', '', 'tp_k') + U ('→') + S_ ('key_to', '', 'tp_k') +
+					B ('key_detect', tf ('tp.detect', '偵測', 'Detect')) + V ('key_info') ) +
+				R ( tf ('tp.pitch', '音高（半音）', 'Pitch (semitones)'),
+					SL ('semi_r', 'min="-12" max="12" step="1" value="0"', 'pk_tp_semi') + N ('semi_n', 'min="-24" max="24" step="1" value="0"') ) +
+				R ( tf ('tp.cents', '微調（音分）', 'Fine (cents)'),
+					SL ('cent_r', 'min="-100" max="100" step="1" value="0"') + N ('cent_n', 'min="-100" max="100" step="1" value="0"') ) +
 
-				'<div ' + row + '><label ' + lab + '>' + tf ('tp.length', '目標長度', 'Target length') + '</label>' +
-					'<input type="number" data-k="len_n" min="0.05" step="0.01" ' + num + '>' + tf ('tp.sec', '秒', 'sec') +
-					'<span class="pk_val" data-k="len_info" style="margin-left:6px"></span></div>' +
+				H ( tf ('tp.formant', '共振峰', 'Formant') ) +
+				R ( tf ('tp.fm_use', '音色', 'Timbre'), CK ('fm_on', tf ('tp.fm_keep', '保留／調整音色', 'Preserve / adjust timbre')) ) +
+				R ( tf ('tp.fm_shift', '共振峰位移', 'Formant shift'),
+					SL ('fm_r', 'min="-12" max="12" step="0.5" value="0"') + N ('fm_n', 'min="-12" max="12" step="0.5" value="0"') ) +
 
-				'<div ' + row + '><label ' + lab + '>BPM</label>' +
-					'<input type="number" data-k="bpm_from" min="20" max="400" step="0.1" placeholder="' + tf ('tp.bpm_now', '目前', 'now') + '" ' + num + '> →' +
-					'<input type="number" data-k="bpm_to" min="20" max="400" step="0.1" placeholder="' + tf ('tp.bpm_target', '目標', 'target') + '" ' + num + '>' +
-					'<a class="pk_modal_a_bottom" data-k="bpm_detect" style="float:none;display:inline-block">' + tf ('tp.detect', '偵測', 'Detect') + '</a>' +
-					'<span class="pk_val" data-k="bpm_info"></span></div>' +
+				/* [新增 4-6] 語音／聲調（標題列右側放「分析語速」與結果） */
+				H ( tf ('tp.sp_title', '語音／聲調', 'Speech / tone'), B ('sp_analyze', tf ('tp.sp_analyze', '分析語速', 'Analyze')) + V ('sp_info') ) +
+				R ( tf ('tp.tone', '聲調', 'Tone'),
+					S_ ('tone', '<option value="none">' + tf ('tp.tone_none', '不變', 'Unchanged') + '</option>' +
+						'<option value="enhance">' + tf ('tp.tone_enh', '增強（起伏放大）', 'Enhance (exaggerate)') + '</option>' +
+						'<option value="flatten">' + tf ('tp.tone_flat', '壓平（起伏縮小）', 'Flatten (reduce)') + '</option>') +
+					S_ ('tone_scope', '<option value="syllable">' + tf ('tp.sc_syl', '依音節', 'Per syllable') + '</option>' +
+						'<option value="phrase">' + tf ('tp.sc_phrase', '依整句', 'Per phrase') + '</option>') ) +
+				R ( tf ('tp.tone_amt', '強度', 'Amount'),
+					SL ('tone_r', 'min="0" max="200" step="1" value="100"') + N ('tone_n', 'min="0" max="200" step="1" value="100"') + U ('%') ) +
+				R ( tf ('tp.view', '音高輪廓', 'Pitch contour'),
+					CK ('use_view', tf ('tp.use_view', '改用主畫面已編輯的輪廓', 'Use the contour edited in the main view')) + V ('view_info') ) +
+				R ( tf ('tp.sp_rate', '語速', 'Speech rate'),
+					N ('sp_tempo', 'min="25" max="400" step="1" value="100"') + U ('%') +
+					N ('sp_rate_to', 'min="0.5" max="20" step="0.1" placeholder="' + tf ('tp.sp_rate_target', '目標', 'target') + '"') + U ( tf ('tp.sp_unit', '音節/秒', 'syl/s') ) ) +
+				R ( tf ('tp.sp_pause', '停頓', 'Pauses'),
+					N ('sp_pscale', 'min="0" max="400" step="5" value="100"') + U ('%') +
+					U ( tf ('tp.sp_pmax', '上限', 'max') ) + N ('sp_pmax', 'min="0" max="10" step="0.05" value="0"') + U ( SEC ) +
+					S_ ('sp_psrc', '<option value="auto">' + tf ('tp.src_auto', '自動偵測', 'Auto-detect') + '</option>' +
+						'<option value="marker">' + tf ('tp.src_marker', '依標記', 'From markers') + '</option>', 'tp_k tp_end') ) +
 
-				'<div ' + row + '><label ' + lab + '>' + tf ('tp.key', '調性', 'Key') + '</label>' +
-					'<select data-k="key_from" style="width:84px"></select> →' +
-					'<select data-k="key_to" style="width:84px"></select>' +
-					'<a class="pk_modal_a_bottom" data-k="key_detect" style="float:none;display:inline-block">' + tf ('tp.detect', '偵測', 'Detect') + '</a>' +
-					'<span class="pk_val" data-k="key_info"></span></div>' +
+				R ( tf ('tp.curve', '曲線', 'Curves'),
+					B ('cur_tempo', tf ('tp.cur_tempo', '速度曲線', 'Speed curve')) +
+					B ('cur_pitch', tf ('tp.cur_pitch', '音高曲線', 'Pitch curve')) +
+					B ('cur_clear', tf ('tp.cur_clear', '清除此曲線', 'Clear this curve')) +
+					S_ ('cur_preset', curvePresetOpts, 'tp_k tp_end'), 'cur_row' ) +
+				'<div class="tp_cb" data-k="cur_box"><span class="pk_val" data-k="cur_hint"></span></div>' +
 
-				'<div ' + row + '><label ' + lab + '>' + tf ('tp.pitch', '音高（半音）', 'Pitch (semitones)') + '</label>' +
-					'<input type="range" class="pk_horiz" data-k="semi_r" id="pk_tp_semi" min="-12" max="12" step="1" value="0" style="flex:1;min-width:120px">' +
-					'<input type="number" data-k="semi_n" min="-24" max="24" step="1" value="0" ' + num + '></div>' +
-
-				'<div ' + row + '><label ' + lab + '>' + tf ('tp.cents', '微調（音分）', 'Fine (cents)') + '</label>' +
-					'<input type="range" class="pk_horiz" data-k="cent_r" min="-100" max="100" step="1" value="0" style="flex:1;min-width:120px">' +
-					'<input type="number" data-k="cent_n" min="-100" max="100" step="1" value="0" ' + num + '></div>' +
-
-				'<div ' + row + '><label ' + lab + '>' + tf ('tp.formant', '共振峰', 'Formant') + '</label>' +
-					'<label style="min-width:0"><input type="checkbox" data-k="fm_on"> ' + tf ('tp.fm_keep', '保留／調整音色', 'Preserve / adjust timbre') + '</label></div>' +
-
-				'<div ' + row + '><label ' + lab + '>' + tf ('tp.fm_shift', '共振峰位移', 'Formant shift') + '</label>' +
-					'<input type="range" class="pk_horiz" data-k="fm_r" min="-12" max="12" step="0.5" value="0" style="flex:1;min-width:120px">' +
-					'<input type="number" data-k="fm_n" min="-12" max="12" step="0.5" value="0" ' + num + '></div>' +
-
-				/* [新增 4-6] 語音／聲調 */
-				'<div ' + row + '><label ' + lab + '><b>' + tf ('tp.sp_title', '語音／聲調', 'Speech / tone') + '</b></label>' +
-					'<a class="pk_modal_a_bottom" data-k="sp_analyze" style="float:none;display:inline-block">' + tf ('tp.sp_analyze', '分析語速', 'Analyze') + '</a>' +
-					'<span class="pk_val" data-k="sp_info"></span></div>' +
-
-				'<div ' + row + '><label ' + lab + '>' + tf ('tp.tone', '聲調', 'Tone') + '</label>' +
-					'<select data-k="tone"><option value="none">' + tf ('tp.tone_none', '不變', 'Unchanged') + '</option>' +
-					'<option value="enhance">' + tf ('tp.tone_enh', '增強（起伏放大）', 'Enhance (exaggerate)') + '</option>' +
-					'<option value="flatten">' + tf ('tp.tone_flat', '壓平（起伏縮小）', 'Flatten (reduce)') + '</option></select>' +
-					'<select data-k="tone_scope"><option value="syllable">' + tf ('tp.sc_syl', '依音節', 'Per syllable') + '</option>' +
-					'<option value="phrase">' + tf ('tp.sc_phrase', '依整句', 'Per phrase') + '</option></select></div>' +
-
-				'<div ' + row + '><label ' + lab + '>' + tf ('tp.tone_amt', '強度', 'Amount') + '</label>' +
-					'<input type="range" class="pk_horiz" data-k="tone_r" min="0" max="200" step="1" value="100" style="flex:1;min-width:120px">' +
-					'<input type="number" data-k="tone_n" min="0" max="200" step="1" value="100" ' + num + '>%</div>' +
-
-				'<div ' + row + '><label ' + lab + '>' + tf ('tp.view', '音高輪廓', 'Pitch contour') + '</label>' +
-					'<label style="min-width:0"><input type="checkbox" data-k="use_view"> ' + tf ('tp.use_view', '改用主畫面已編輯的輪廓', 'Use the contour edited in the main view') + '</label>' +
-					'<span class="pk_val" data-k="view_info"></span></div>' +
-
-				'<div ' + row + '><label ' + lab + '>' + tf ('tp.sp_rate', '語速', 'Speech rate') + '</label>' +
-					'<input type="number" data-k="sp_tempo" min="25" max="400" step="1" value="100" ' + num + '>%' +
-					'<input type="number" data-k="sp_rate_to" min="0.5" max="20" step="0.1" placeholder="' + tf ('tp.sp_rate_target', '目標', 'target') + '" ' + num + '>' + tf ('tp.sp_unit', '音節/秒', 'syl/s') + '</div>' +
-
-				'<div ' + row + '><label ' + lab + '>' + tf ('tp.sp_pause', '停頓', 'Pauses') + '</label>' +
-					'<input type="number" data-k="sp_pscale" min="0" max="400" step="5" value="100" ' + num + '>%' +
-					'<span>' + tf ('tp.sp_pmax', '上限', 'max') + '</span>' +
-					'<input type="number" data-k="sp_pmax" min="0" max="10" step="0.05" value="0" ' + num + '>' + tf ('tp.sec', '秒', 'sec') +
-					'<select data-k="sp_psrc" style="margin-left:auto"><option value="auto">' + tf ('tp.src_auto', '自動偵測', 'Auto-detect') + '</option>' +
-					'<option value="marker">' + tf ('tp.src_marker', '依標記', 'From markers') + '</option></select></div>' +
-
-				'<div data-k="cur_row" ' + row + '><label ' + lab + '>' + tf ('tp.curve', '曲線', 'Curves') + '</label>' +
-					'<a class="pk_modal_a_bottom" data-k="cur_tempo" style="float:none;display:inline-block">' + tf ('tp.cur_tempo', '速度曲線', 'Speed curve') + '</a>' +
-					'<a class="pk_modal_a_bottom" data-k="cur_pitch" style="float:none;display:inline-block">' + tf ('tp.cur_pitch', '音高曲線', 'Pitch curve') + '</a>' +
-					'<a class="pk_modal_a_bottom" data-k="cur_clear" style="float:none;display:inline-block">' + tf ('tp.cur_clear', '清除此曲線', 'Clear this curve') + '</a>' +
-					'<select data-k="cur_preset" style="margin-left:auto">' + curvePresetOpts + '</select></div>' +
-				'<div class="pk_row" style="border:none;position:relative" data-k="cur_box"><span class="pk_val" data-k="cur_hint"></span><br></div>' +
-
-				'<div class="pk_row" style="border:none;display:flex;align-items:center;gap:8px;flex-wrap:wrap">' +
-					'<label>' + tf ('tp.pv_from', '試聽起點', 'Preview from') + '</label>' +
-					'<input type="number" data-k="pv_from" min="0" step="0.5" value="0" ' + num + '>' + tf ('tp.sec', '秒', 'sec') +
-					'<a class="pk_modal_a_bottom" data-k="pv_play" style="float:none;display:inline-block">▶ ' + tf ('tp.preview', '試聽', 'Preview') + '</a>' +
-					'<a class="pk_modal_a_bottom" data-k="pv_ab" style="float:none;display:inline-block">' + tf ('tp.ab_fx', '處理後', 'Processed') + '</a>' +
-					'<span class="pk_val" data-k="status" style="opacity:.8"></span></div>' +
-
-				'<div class="pk_row" style="border:none"><span class="pk_val" data-k="info"></span></div>';
+				/* [修改] 試聽列固定在內容區底部（sticky），捲到哪都按得到 */
+				'<div class="tp_pv">' +
+					'<div class="tp_r"><label class="tp_l">' + tf ('tp.pv_from', '試聽起點', 'Preview from') + '</label><div class="tp_c">' +
+						N ('pv_from', 'min="0" step="0.5" value="0"') + U ( SEC ) +
+						B ('pv_play', '▶ ' + tf ('tp.preview', '試聽', 'Preview')) +
+						B ('pv_ab', tf ('tp.ab_fx', '處理後', 'Processed')) +
+						'<span class="pk_val tp_end" data-k="status" style="opacity:.8"></span></div></div>' +
+					'<div class="tp_inf"><span class="pk_val" data-k="info"></span></div>' +
+				'</div>';
 
 			var x = new w.PKAudioFXModal ({
 				id: 'timepitch',
+				clss: 'pk_exp_modal pk_tpx',	/* [新增] 內容區可捲動、套用整齊版面（CSS 在 main.css 的 .pk_tpx） */
 				title: tf ('tp.title', '時間與音高', 'Time & Pitch'),
 				ondestroy: function () {
+					tpOpen = false; try { w.localStorage.removeItem ( OPEN_KEY ); } catch (e) {}      /* [新增] 使用者關掉＝不再還原 */
 					stopPreview (); clearTimeout ( pvTimer );
 					if (busy) busy.cancel ();
 					if (ctx) { try { ctx.close (); } catch ( e ) {} ctx = null; }
-					app.ui.InteractionHandler.on = false;
+					/* [修改] 只解自己的鎖（停靠時已放掉；別的視窗拿著鎖就不要動它） */
+					var ihd = app.ui.InteractionHandler;
+					if (!ihd.on || ihd.by === modal_name) { ihd.on = false; ihd.by = null; }
+					dockCleanup ();      /* [新增] 拿掉主畫面讓出的寬度、監聽與提示框 */
 					app.ui.KeyHandler.removeCallback ( modal_esc_key );
 				},
 				buttons: [{
@@ -346,14 +371,207 @@
 					app.ui.InteractionHandler.checkAndSet ( modal_name );
 					app.ui.KeyHandler.addCallback ( modal_esc_key, function () {
 						if (!app.ui.InteractionHandler.check ( modal_name )) return ;
+						if (applied && applied !== 'f' && !q.el.contains ( d.activeElement )) return ;      /* [新增] 停靠時，主畫面的 Esc 不要誤關面板 */
 						q.Destroy ();
 					}, [27] );
 				}
 			}, app );
 			x.Show ();
+			tpOpen = true; try { w.localStorage.setItem ( OPEN_KEY, '1' ); } catch (e) {}      /* [新增] 記住「面板開著」 */
 
 			var all = x.el_body.querySelectorAll ('[data-k]');
 			for (var i = 0; i < all.length; ++i) el[ all[i].getAttribute ('data-k') ] = all[i];
+
+			/* ---------- [新增] 停靠（dock）----------
+			 * 停靠時：遮罩變成貼在工具列下方的側邊欄（沒有遮罩，主畫面照常操作、播放），
+			 * 主畫面其他區塊用 margin 讓出同樣寬度（body.pk_tpd_l / pk_tpd_r，CSS 在 main.css），再送 RequestResize 讓波形重算。
+			 * 標題列可拖：拖到畫面左右邊緣放開＝停靠；停靠後拖離邊緣＝變回浮動。邊緣的分隔條可拖曳調寬，雙擊還原。 */
+			var back = x.el_back, pkm = x.el, titleEl = x.el_title;
+			var applied = 'f', offx = 0, offy = 0, lastTop = -1, lastW = -1, dropEl = null, dkTimer = 0, dkRo = null;
+
+			function lockMain ( on ) {
+				var h = app.ui && app.ui.InteractionHandler;
+				if (!h) return ;
+				if (on) h.checkAndSet ( modal_name );
+				else if (h.on && h.by === modal_name) { h.on = false; h.by = null; }
+			}
+			function canDock () { return w.innerWidth > 760; }
+			function dockW () { return Math.max ( DW_MIN, Math.min ( dW, w.innerWidth - 480, 760 ) ); }
+			function topPx () {
+				var tb = d.querySelector ( '#app .pk_tbc' ), r = tb && tb.getBoundingClientRect ();
+				return r ? Math.max ( 0, Math.round ( r.bottom ) ) : 0;
+			}
+			function fireResize () { try { app.fireEvent ( 'RequestResize' ); } catch (e) {} }
+			/* 這一側是否已被「標記清單」或「聲調轉換」佔用（兩個面板不能疊在同一側） */
+			function sideTaken ( sd ) {
+				try {
+					var P = w.PKAudioEditor, m = ( P && P._deps && P._deps.mrkpanel ) || ( app._deps && app._deps.mrkpanel );
+					if (m && m.isOpen && m.isOpen () && m.side () === sd) return true;
+				} catch (e) {}
+				return d.body.classList.contains ( 'pk_tcd_' + sd );
+			}
+			function resolveSide () {
+				if (dMode === 'f' || !canDock ()) return 'f';
+				var other = dMode === 'l' ? 'r' : 'l';
+				if (!sideTaken ( dMode )) return dMode;
+				return sideTaken ( other ) ? 'f' : other;
+			}
+			function layoutDock ( force ) {
+				if (applied === 'f') return ;
+				var t = topPx (), wd = dockW ();
+				if (!force && t === lastTop && wd === lastW) return ;
+				lastTop = t; lastW = wd;
+				back.style.top = t + 'px'; back.style.width = wd + 'px';
+				d.documentElement.style.setProperty ( '--pk_tpw', wd + 'px' );
+			}
+
+			var dkb = d.createElement ('a');
+			dkb.className = 'tp_dk'; dkb.setAttribute ( 'role', 'button' ); dkb.tabIndex = 0;
+			titleEl.appendChild ( dkb );
+			function syncDk ( m ) {
+				var nx = DK_NEXT[ m ] || 'f';
+				var nm = { f: tf ('tc.dk_now_f', '浮動', 'floating'), l: tf ('tc.dk_now_l', '停靠左側', 'docked left'), r: tf ('tc.dk_now_r', '停靠右側', 'docked right') };
+				var tip = tf ('tc.dk_cur', '版面：', 'Layout: ') + nm[ m ] + tf ('tc.dk_next', '（點一下改成', ' (click for ') + nm[ nx ] + tf ('tc.dk_end', '）', ')');
+				dkb.innerHTML = '<svg width="16" height="12" viewBox="0 0 16 12" aria-hidden="true"><rect x=".5" y=".5" width="15" height="11" rx="1.5" fill="none" stroke="currentColor"/>' + DK_SVG[ m ] + '</svg>';
+				dkb.title = tip; dkb.setAttribute ( 'aria-label', tip );
+				dkb.style.display = canDock () ? '' : 'none';
+			}
+			function applyMode () {
+				var m = resolveSide (), prev = applied, b = d.body;
+				b.classList.toggle ( 'pk_tpd_l', m === 'l' );
+				b.classList.toggle ( 'pk_tpd_r', m === 'r' );
+				back.classList.toggle ( 'pk_tpdk', m !== 'f' );
+				back.classList.toggle ( 'pk_tpdk_l', m === 'l' );
+				back.classList.toggle ( 'pk_tpdk_r', m === 'r' );
+				applied = m; lastTop = lastW = -1;
+				if (m === 'f') {
+					back.style.top = back.style.width = '';
+					if (prev !== 'f') { offx = offy = 0; pkm.style.left = pkm.style.top = ''; }
+					d.documentElement.style.removeProperty ( '--pk_tpw' );
+					lockMain ( true );
+				}
+				else { pkm.style.left = pkm.style.top = ''; layoutDock ( true ); lockMain ( false ); }
+				syncDk ( m );
+				if (prev !== m) fireResize ();
+			}
+			function setMode ( m ) {
+				if (m !== 'f' && m !== 'l' && m !== 'r') return ;
+				dMode = m;
+				try { w.localStorage.setItem ( DK_KEY, m ); } catch (e) {}
+				applyMode ();
+			}
+			function relayout () { if (resolveSide () !== applied) applyMode (); else layoutDock (); }
+
+			dkb.onclick = function () { setMode ( DK_NEXT[ applied ] || 'f' ); };
+			dkb.onkeydown = function ( ev ) { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault (); this.click (); } };
+
+			function showDrop ( z ) {
+				if (!dropEl) { dropEl = d.createElement ('div'); dropEl.className = 'pk_tp_drop'; d.body.appendChild ( dropEl ); }
+				if (!z) { dropEl.style.display = 'none'; return ; }
+				dropEl.style.cssText = 'display:block;top:' + topPx () + 'px;bottom:0;width:' + dockW () + 'px;' + ( z === 'l' ? 'left:0' : 'right:0' );
+			}
+			/* 標題列拖曳（浮動時移動視窗，拖到左右邊緣放開＝停靠；停靠時拖離＝變回浮動） */
+			titleEl.addEventListener ( 'pointerdown', function ( e ) {
+				if (( e.button !== undefined && e.button !== 0 ) || ( e.target.closest && e.target.closest ( 'a,button,select,input' ) )) return ;
+				e.preventDefault ();
+				var sx = e.clientX, sy = e.clientY, started = applied === 'f', ox0 = offx, oy0 = offy, zone = null;
+				try { titleEl.setPointerCapture ( e.pointerId ); } catch (er) {}
+				function place () {
+					pkm.style.left = offx + 'px'; pkm.style.top = offy + 'px';
+					var r = pkm.getBoundingClientRect ();          /* 標題列不可拖出畫面 */
+					if (r.top < 0) offy -= r.top;
+					if (r.top > w.innerHeight - 40) offy -= r.top - ( w.innerHeight - 40 );
+					if (r.left > w.innerWidth - 80) offx -= r.left - ( w.innerWidth - 80 );
+					if (r.right < 80) offx += 80 - r.right;
+					pkm.style.left = offx + 'px'; pkm.style.top = offy + 'px';
+				}
+				function begin () {
+					setMode ( 'f' );                                /* 同步套用：視窗回到置中，offx/offy 歸零 */
+					var r = pkm.getBoundingClientRect ();
+					offx = ( sx - 80 ) - r.left; offy = ( sy - 14 ) - r.top;
+					ox0 = offx; oy0 = offy; started = true;
+				}
+				function move ( ev ) {
+					if (!started) {
+						if (Math.abs ( ev.clientX - sx ) + Math.abs ( ev.clientY - sy ) < 6) return ;
+						begin ();
+					}
+					offx = ox0 + ( ev.clientX - sx ); offy = oy0 + ( ev.clientY - sy );
+					place ();
+					zone = canDock () ? ( ev.clientX < EDGE ? 'l' : ev.clientX > w.innerWidth - EDGE ? 'r' : null ) : null;
+					showDrop ( zone );
+				}
+				function up () {
+					titleEl.removeEventListener ( 'pointermove', move );
+					titleEl.removeEventListener ( 'pointerup', up );
+					titleEl.removeEventListener ( 'pointercancel', up );
+					try { titleEl.releasePointerCapture ( e.pointerId ); } catch (er) {}
+					showDrop ( null );
+					if (started && zone) setMode ( zone );
+				}
+				titleEl.addEventListener ( 'pointermove', move );
+				titleEl.addEventListener ( 'pointerup', up );
+				titleEl.addEventListener ( 'pointercancel', up );
+			});
+
+			/* 側邊分隔條：拖曳調寬、雙擊還原 */
+			var spl = d.createElement ('div');
+			spl.className = 'tp_sp';
+			spl.title = tf ('tc.dk_sp', '拖曳調整寬度，雙擊還原', 'Drag to resize, double-click to reset');
+			pkm.appendChild ( spl );
+			spl.addEventListener ( 'pointerdown', function ( e ) {
+				if (e.button !== undefined && e.button !== 0) return ;
+				e.preventDefault (); e.stopPropagation ();
+				spl.classList.add ( 'on' );
+				try { spl.setPointerCapture ( e.pointerId ); } catch (er) {}
+				var raf = 0;
+				function move ( ev ) {
+					dW = Math.round ( applied === 'r' ? w.innerWidth - ev.clientX : ev.clientX );
+					dW = Math.max ( DW_MIN, Math.min ( dW, w.innerWidth - 480, 760 ) );
+					layoutDock ();
+					if (!raf) raf = w.requestAnimationFrame ( function () { raf = 0; fireResize (); } );
+				}
+				function up () {
+					spl.removeEventListener ( 'pointermove', move );
+					spl.removeEventListener ( 'pointerup', up );
+					spl.removeEventListener ( 'pointercancel', up );
+					spl.classList.remove ( 'on' );
+					try { spl.releasePointerCapture ( e.pointerId ); } catch (er) {}
+					try { w.localStorage.setItem ( DW_KEY, String ( dW ) ); } catch (er) {}
+					fireResize ();
+				}
+				spl.addEventListener ( 'pointermove', move );
+				spl.addEventListener ( 'pointerup', up );
+				spl.addEventListener ( 'pointercancel', up );
+			});
+			spl.addEventListener ( 'dblclick', function () {
+				dW = DW_DEF;
+				try { w.localStorage.removeItem ( DW_KEY ); } catch (er) {}
+				layoutDock (); fireResize ();
+			});
+
+			/* 依面板自己的寬度排版（不看視窗寬度）：太窄時標籤改放在控制項上方 */
+			function sizedTp () { pkm.classList.toggle ( 'tp_nw', pkm.clientWidth < 470 ); }
+			if (w.ResizeObserver) { dkRo = new w.ResizeObserver ( sizedTp ); dkRo.observe ( pkm ); }
+			sizedTp ();
+
+			w.addEventListener ( 'resize', relayout );
+			app.listenFor ( 'RequestResize', relayout );
+			dkTimer = w.setInterval ( function () { if (applied !== 'f') layoutDock (); }, 500 );      /* 工具列高度改變時跟著動 */
+
+			function dockCleanup () {
+				w.clearInterval ( dkTimer );
+				dkRo && dkRo.disconnect ();
+				w.removeEventListener ( 'resize', relayout );
+				try { app.stopListeningFor ( 'RequestResize', relayout ); } catch (e) {}
+				dropEl && dropEl.parentNode && dropEl.parentNode.removeChild ( dropEl );
+				var was = applied !== 'f';
+				d.body.classList.remove ( 'pk_tpd_l' ); d.body.classList.remove ( 'pk_tpd_r' );
+				d.documentElement.style.removeProperty ( '--pk_tpw' );
+				if (was) fireResize ();            /* 主畫面把讓出的寬度拿回來 */
+			}
+
+			applyMode ();      /* 依上次記住的模式開啟（預設浮動，與原本相同） */
 
 			/* ---------- 同步顯示 ---------- */
 			function sync ( skip ) {
@@ -771,6 +989,10 @@
 				if (S.useView) {
 					var v = viewSource ();
 					if (v && !v.err) { sp.f0 = v.f0; sp.f0Target = v.f0Target; sp.base = v.base; }
+					/* [新增] 勾了「使用主畫面輪廓」卻拿不到可用輪廓：明確報錯，不再靜默當成沒事（原本會直接播原音／關閉對話框） */
+					else return Promise.reject ( new Error ( v && v.err
+						? tf ('tp.view_range', '編輯過的輪廓沒有涵蓋選取範圍', 'The edited contour does not cover the selection')
+						: tf ('tp.view_none', '尚未編輯輪廓（檢視 → 音高輪廓 → ✎ 編輯輪廓）', 'No edited contour (View → Pitch contour → ✎ Edit)') ) );
 					return Promise.resolve ( sp );
 				}
 				if (S.tone !== 'none' && S.toneAmt > 0) {
@@ -951,6 +1173,8 @@
 			function apply ( q ) {
 				if (busy) return ;
 				if (isIdentity ()) return q.Destroy ();
+				/* [新增] 停靠時主畫面仍可編輯；音訊已被改過就不能用開啟時的選取範圍套用 */
+				if (wavesurfer.backend.buffer !== buf0) { el.status.textContent = tf ('tp.stale', '音訊已被修改，請關閉後重新開啟此視窗', 'The audio has changed — close and reopen this dialog'); return ; }
 				stopPreview ();
 
 				var start = app.engine.TrimTo ( selStart, 3 );
@@ -1001,5 +1225,4 @@
 
 	w.PKTimePitchUI = { attach: attach, plan: planStages, retimeOn: retimeOn, defaults: spDefaults };      /* [修改 4-6] 多匯出三個純函式供測試 */
 })( window, document );
-
 

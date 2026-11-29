@@ -98,6 +98,14 @@
 		return out;
 	}
 
+	/* [新增] 「從網址開啟」輸入框的提示文字（沒有語系字串時用內建的） */
+	function urlHint ( t ) {
+		var s = t ('load.url_placeholder2');
+		if (s && s !== 'load.url_placeholder2') return s;
+		var en = false; try { en = PKLocale.getLang () === 'en'; } catch (e) {}
+		return en ? 'Paste URL(s), one per line (Shift+Enter = new line)' : '貼上網址（可多個，一行一個；Shift+Enter 換行）';
+	}
+
 	function _menuFile ( app ) {
 		var t = PKLocale.t;
 		var AS = PKAE._deps.autosplit;	/* [新增] 自動分割（autosplit.js），沒載入時維持原本只能依標記分割 */
@@ -115,21 +123,38 @@
 							buttons:[{
 								title: t('load.url_btn'), clss:'pk_modal_a_accpt',
 								callback: function( q ) {
-									var input = q.el_body.getElementsByTagName('input')[0];
-									var value = input.value.trim();
+									/* [修改] 可一次貼多個網址（一行一個）：空行、重複的自動略過；有一行無效就整批不開，並指出是第幾行 */
+									var input = q.el_body.getElementsByTagName('textarea')[0];
 									function isURL ( str ) { return /^((https?:)?\/\/)?(?:\S+(?::\S*)?@)?(?:(?:(?:[a-z\d](?:[a-z\d-]*[a-z\d])*)\.)+[a-z]{2,}|(?:\d{1,3}\.){3}\d{1,3})(?::\d+)?(?:\/[-a-z\d%_.~+]*)*(?:\?[;&a-z\d%_.~+=-]*)?(?:#[-a-z\d_]*)?$/i.test(str); }
-									if (isURL (value)) { if (app.fireEvent ('RequestLoadURL', value) !== true) app.engine.LoadURL ( value ); q.Destroy (); }
-									else OneUp (t('load.url_invalid'), 1100);
+									var list = [], seen = {}, bad = 0;
+									input.value.split (/\r\n|\r|\n/).forEach (function ( line, n ) {
+										var u = line.trim ().replace (/^[<"']+|[>"',]+$/g, '').trim ();
+										if (!u) return ;
+										if (!isURL ( u )) { if (!bad) bad = n + 1; return ; }
+										if (!seen[ u ]) { seen[ u ] = 1; list.push ( u ); }
+									});
+									if (bad || !list.length) { OneUp (t('load.url_invalid') + (bad ? ' (#' + bad + ')' : ''), 1400); return ; }
+									if (list.length > 1 && app.importq && app.importq.OpenURLs) app.importq.OpenURLs ( list );
+									else if (app.fireEvent ('RequestLoadURL', list[ 0 ]) !== true) app.engine.LoadURL ( list[ 0 ] );
+									q.Destroy ();
 								}
 							}],
 							body:'<label for="k00">' + t('load.url_label') + '</label>' +
-								'<input style="min-width:250px" placeholder="' + t('load.url_placeholder') + '" class="pk_txt" type="text" id="k00" />',
+								'<textarea style="min-width:250px;width:100%;box-sizing:border-box;height:84px;resize:vertical;font:inherit;line-height:1.4;white-space:pre;overflow:auto" placeholder="' + urlHint ( t ) + '" class="pk_txt" id="k00" spellcheck="false" autocomplete="off"></textarea>',
 							setup:function( q ) {
 								app.fireEvent ('RequestPause');
 								app.ui.InteractionHandler.checkAndSet ('modal');
 								app.ui.KeyHandler.addCallback ('modalTemp', function ( e ) { q.Destroy (); }, [27]);
-								app.ui.KeyHandler.addCallback ('modalTempEnter', function ( e ) { q.els.bottom[0].click (); }, [13]);
-								setTimeout(function() { q.el && q.el.getElementsByTagName('input')[0].focus (); },20);
+								/* Enter：只有一行時直接開啟；Shift+Enter 換行；Ctrl／⌘+Enter 一律開啟 */
+								app.ui.KeyHandler.addCallback ('modalTempEnter', function ( key, map, e ) {
+									var ta = q.el_body && q.el_body.getElementsByTagName('textarea')[0];
+									e = e || key;
+									if (!ta || !e || (e.shiftKey && !e.ctrlKey && !e.metaKey)) return ;
+									if (!(e.ctrlKey || e.metaKey) && ta.value.trim ().split (/\r\n|\r|\n/).length > 1) return ;
+									e.preventDefault && e.preventDefault ();
+									q.els.bottom[0].click ();
+								}, [13]);
+								setTimeout(function() { q.el && q.el.getElementsByTagName('textarea')[0].focus (); },20);
 							}
 						}).Show();
 					}

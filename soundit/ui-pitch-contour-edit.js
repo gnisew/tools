@@ -35,7 +35,7 @@
 		'.pk_pce{position:absolute;right:8px;top:6px;z-index:5;display:none;max-width:calc(100% - 16px);box-sizing:border-box;' +
 		'font:11px/1.4 sans-serif;color:var(--fg-0,#e8edf0);text-align:left;user-select:none;-webkit-user-select:none}' +
 		'.pk_pce.pk_pce_show{display:block}' +
-		'.pk_pce_panel{margin-top:4px;padding:6px 8px;border:1px solid var(--fg-3,#3a414a);border-radius:4px;background:rgba(14,16,19,.92);display:none}' +
+		'.pk_pce_panel{margin-top:4px;padding:6px 8px;border:1px solid var(--fg-3,#3a414a);border-radius:4px;background:rgba(14,16,19,.92);color:#e8edf0;display:none}' +   /* [新增] color：面板底色固定是深色，淺色主題下文字也要固定用淺色 */
 		'.pk_pce.pk_pce_open .pk_pce_panel{display:block}' +
 		'.pk_pce_row{display:flex;flex-wrap:wrap;gap:4px;align-items:center;margin:3px 0}' +
 		'.pk_pce_b{padding:2px 8px;border:1px solid var(--fg-3,#3a414a);border-radius:3px;background:var(--bg-3,#1c2026);color:var(--fg-0,#e8edf0);font:inherit;cursor:pointer}' +
@@ -44,7 +44,7 @@
 		'.pk_pce_b[disabled]{opacity:.4;cursor:default;pointer-events:none}' +
 		'.pk_pce_toggle{float:right}' +
 		'.pk_pce_st{min-height:15px;color:var(--ac,#5af2ff);word-break:break-all}' +
-		'.pk_pce_sc{color:var(--fg-1,#9aa3ad)}' +
+		'.pk_pce_sc{color:#9aa3ad}' +   /* [修改] 原本 var(--fg-1)，淺色主題下變成深色字配深色底 */
 		'.pk_pce input[type=range]{width:110px;vertical-align:middle;margin:0 2px}';
 
 	function attach ( app ) {

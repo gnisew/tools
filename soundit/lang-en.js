@@ -221,6 +221,7 @@ PKLocale.register ('en', {
 	'rec.channels_stereo': 'Stereo',
 	'rec.channels_need_stereo': 'The current file is mono, so it will still record in mono',
 	'view.tb_meter': 'Level meter',
+	'view.tb_envelope': 'Envelope tool',	/* [新增] */
 	'view.tb_meter_bar': 'Level meter: place in toolbar (narrow)',
 	'view.tb_tm_t': 'Time: show total length',
 	'view.tb_tm_h': 'Time: show hover time',
@@ -338,6 +339,7 @@ PKLocale.register ('en', {
 	'tbl.btn.id3': 'ID3 tags',
 	'tbl.btn.phonetic': 'Phonetic view',
 	'tbl.btn.meter': 'Level meter on/off',
+	'tbl.btn.envelope': 'Envelope toolbar on/off',	/* [新增] */
 
 	'help.store_offline': 'Install as App (Offline)',
 	'help.update_offline': 'Update Offline Version',
@@ -543,6 +545,26 @@ PKLocale.register ('en', {
 	'mt.ctx.delete_clip': 'Delete Clip',
 	'mt.ctx.crossfade': 'Crossfade',
 	'mt.ctx.fade_in': 'Fade In',
+	/* [新增] 片段波封 */
+	'mt.env_toggle': 'Envelope edit: select a clip, then click its waveform',
+	'mt.ctx.env_edit_on': 'Envelope: Edit Mode',
+	'mt.ctx.env_edit_off': 'Envelope: Exit Edit Mode',
+	'mt.ctx.env_use': 'Envelope: Disable',
+	'mt.ctx.env_enable': 'Envelope: Enable',
+	'mt.ctx.env_bake': 'Envelope: Bake into Audio',
+	'mt.ctx.env_clear': 'Envelope: Clear',
+	'mt.msg.env_pick': 'Select a clip, then click its waveform to add points',
+	'mt.msg.env_none': 'This clip has no envelope yet',
+	'mt.msg.env_off': 'Envelope: off (original level)',
+	'mt.msg.env_on': 'Envelope: on',
+	'mt.msg.env_cleared': 'Envelope cleared',
+	'mt.msg.env_nobake': 'Nothing to bake',
+	'mt.msg.env_baked': 'Envelope baked into audio',
+	'mt.msg.env_max': 'Envelope point limit reached',
+	'mt.desc.env_edit': 'Edit Envelope',
+	'mt.desc.env_toggle': 'Toggle Envelope',
+	'mt.desc.env_clear': 'Clear Envelope',
+	'mt.desc.env_bake': 'Bake Envelope',
 	'mt.ctx.fade_out': 'Fade Out',
 	'mt.ctx.crossfade_on': 'Turn Crossfade On',
 	'mt.ctx.crossfade_off': 'Turn Crossfade Off',
@@ -1269,3 +1291,5 @@ PKLocale.register ('en', {
 
 	'lang.switch': 'Language'
 }, { name: 'English' });
+
+

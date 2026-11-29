@@ -11,6 +11,14 @@
 			var s = t ( key );
 			return s === key ? fallback : s;
 		}
+		/* [新增] 語言檔還沒有該鍵時，依目前語言退回中文／英文（波封相關文字用） */
+		function tL ( key, zh, en ) {
+			var s = t ( key );
+			if (s && s !== key) return s;
+			var lang = '';
+			try { lang = PKLocale.getLang (); } catch (e) {}
+			return lang === 'en' ? en : zh;
+		}
 		var on = false;
 		var tracks = [];
 		var clips = [];
@@ -63,6 +71,18 @@
 		var edge_pan_ev = null;
 		var edge_pan_update = null;
 		var clip_copy = null;
+		/* [新增] 片段波封：編輯模式開關、目前選取／滑過的控制點、拖曳狀態 */
+		var env_edit = false;
+		var env_sel = null;
+		var env_hover = null;
+		var env_drag = null;
+		var env_info = null;
+		var env_line = true;		// 停止編輯時是否顯示波封線（工具列「線」）
+		var env_raf = 0;
+		var ENV_TOP = 1;			// 線性刻度：波形頂端 = 增益 1.0（與單軌波封一致）
+		var ENV_GAP = 0.005;		// 相鄰控制點最小間隔（秒）
+		var ENV_MAX = 2000;			// 單一片段控制點上限
+		var ENV_HIT = 9;			// 點擊判定半徑（CSS px）
 		var timeline_on = !app.engine || !app.engine.wavesurfer ||
 			app.engine.wavesurfer.params.timeline !== false;
 		var mt_context = null;
@@ -305,6 +325,8 @@
 						out: c.out,
 						fi: c.fi || 0,
 						fo: c.fo || 0,
+						env: cloneEnv ( c.env ),			// [新增]
+						env_off: !!c.env_off,				// [新增]
 						name: c.name,
 						buffer: c.buffer
 					};
@@ -355,10 +377,13 @@
 					out: c.out,
 					fi: c.fi || 0,
 					fo: c.fo || 0,
+					env: cloneEnv ( c.env ),				// [新增]
+					env_off: !!c.env_off,					// [新增]
 					name: c.name,
 					buffer: c.buffer
 				};
 			});
+			env_sel = env_hover = env_drag = null;			// [新增] 還原後舊的控制點物件已失效
 			for (var i = 0; i < clips.length; ++i) clampClipFades ( clips[i] );
 			track_uid = state.track_uid || nextNum (tracks, 'mt');
 			clip_uid = state.clip_uid || nextNum (clips, 'mc');
@@ -1102,6 +1127,7 @@
 			}
 
 			on = next;
+			if (!on) env_edit = false;		// [新增] 離開多軌就結束波封編輯
 			app.el.classList[on ? 'add' : 'remove'] ('pk_mt_on');
 			if (btn_toggle) btn_toggle.classList[on ? 'add' : 'remove'] ('pk_act');
 
@@ -2257,7 +2283,60 @@
 					Math.sin (p * Math.PI * 0.5);
 				hit = true;
 			}
-			return gain * (hit ? 1 : fadeGainAt (clip, time));
+			return gain * (hit ? 1 : fadeGainAt (clip, time)) * envGainAt ( clip, time );	// [修改] 多乘上片段波封
+		}
+
+		/* ========== [新增] 片段波封（非破壞性）==========
+		 * clip.env = [{time, val}]：time 是「音檔來源時間」（秒，buffer 內的位置），val 是線性增益。
+		 * 用來源時間而不是「相對片段起點」，所以剪裁、移動、切開、複製都不會讓曲線錯位。
+		 * clip.env_off = true 時保留曲線但不生效。
+		 * 播放（applyClipEnvelope）、匯出（Mixdown／MixdownAsync）、電平表（meterAt）都經過 clipGainAt，
+		 * 所以聽到的、電平表看到的、匯出的一致。 */
+		function envLib () {
+			return PKAE._deps && PKAE._deps.envelope;
+		}
+
+		function cloneEnv ( env ) {
+			if (!env || !env.length) return null;
+			return env.map (function ( p ) { return {time: p.time, val: p.val}; });
+		}
+
+		function clipEnvOn ( clip ) {
+			return !!(clip.env && clip.env.length && !clip.env_off);
+		}
+
+		function envGainAt ( clip, time ) {
+			if (!clipEnvOn ( clip )) return 1;
+			var E = envLib ();
+			return E ? E.at ( clip.env, clipIn ( clip ) + time - clip.start ) : 1;
+		}
+
+		function envTl ( clip, src_time ) {			// 來源時間 → 時間軸秒數
+			return clip.start + src_time - clipIn ( clip );
+		}
+
+		/* 整理控制點：排序、最小間隔、數值範圍、第一點補在來源時間 0（保持控制點物件，拖曳中才不會斷） */
+		function fixEnv ( clip ) {
+			var env = clip.env;
+			var dur = clip.buffer ? clip.buffer.duration : 0;
+			if (!env || !env.length) { clip.env = null; return ; }
+			for (var i = 0; i < env.length; ++i) {
+				var tm = env[i].time / 1;
+				var gv = env[i].val / 1;
+				env[i].time = Math.max (0, Math.min (dur, isFinite ( tm ) ? tm : 0));
+				env[i].val = Math.max (0, Math.min (8, isFinite ( gv ) ? gv : 1));
+			}
+			env.sort (function ( a, b ) { return a.time - b.time; });
+			for (i = 1; i < env.length; ++i)
+				if (env[i].time - env[i - 1].time < ENV_GAP) env[i].time = env[i - 1].time + ENV_GAP;
+			if (env[0].time > 0) env.unshift ({time: 0, val: env[0].val});
+		}
+
+		function envIsUnity ( env ) {
+			if (!env || !env.length) return true;
+			for (var i = 0; i < env.length; ++i)
+				if (Math.abs ( env[i].val - 1 ) > 1e-4) return false;
+			return true;
 		}
 
 		function setClipFade ( clip, left, val ) {
@@ -2360,6 +2439,7 @@
 			ce.appendChild ( canvas );
 			ce.appendChild ( trim_l );
 			ce.appendChild ( trim_r );
+			buildEnvOverlay ( ce, clip, cw, ch );		// [新增] 波封線（有波封或編輯中才會出現）
 			if (clip.id === selected_clip) {
 				var fade_l = d.createElement ('b');
 				var fade_r = d.createElement ('b');
@@ -2386,6 +2466,413 @@
 				selectClip ( clip );
 				loadClip ( clip );
 			};
+		}
+
+		/* ========== [新增] 片段波封：畫面與滑鼠操作 ==========
+		 * 用 SVG 疊在片段上（不受 canvas 解析度上限影響，控制點不會被拉成橢圓）。
+		 * 只有「波封編輯模式」開啟、且該片段被選取時才可操作；其他時候只顯示線、不攔截滑鼠。 */
+		var SVGNS = 'http://www.w3.org/2000/svg';
+
+		function envEditing ( clip ) {
+			return env_edit && clip.id === selected_clip;
+		}
+
+		function envP ( g ) {
+			return g > 0 ? Math.min (1, g / ENV_TOP) : 0;
+		}
+
+		function envPGain ( p ) {
+			if (p < 0.012) return 0;
+			var g = p * ENV_TOP;
+			if (Math.abs ( g - 1 ) < 0.04) g = 1;			// 靠近 0 dB 吸附
+			return g;
+		}
+
+		function envDbText ( g ) {
+			if (!(g > 0)) return '-∞ dB';
+			var db = 20 * Math.log ( g ) / Math.LN10;
+			return (db > 0 ? '+' : '') + db.toFixed (1) + ' dB';
+		}
+
+		function envClock ( sec ) {
+			var m = Math.floor ( sec / 60 );
+			var s = sec - m * 60;
+			return m + ':' + (s < 10 ? '0' : '') + s.toFixed (3);
+		}
+
+		function envXOf ( clip, svg, src ) {
+			return (src - clipIn ( clip )) / clipLen ( clip ) * svg._cw;
+		}
+
+		/* 控制點的「畫面位置」：貼在片段最左／最右的點（例如頭尾錨點）往內縮，才看得到也點得到
+		 * （邊緣 8px 是裁切把手）。只影響畫面與點擊判定，時間值不變。 */
+		function envCx ( clip, svg, src ) {
+			var x = envXOf ( clip, svg, src );
+			var m = Math.min (13, svg._cw / 2);
+			return Math.max (m, Math.min (svg._cw - m, x));
+		}
+
+		function envPos ( e, clip, svg ) {
+			var r = svg.getBoundingClientRect ();
+			if (!r.width || !r.height) return null;
+			var px = (e.clientX - r.left) * svg._cw / r.width;
+			var py = (e.clientY - r.top) * svg._ch / r.height;
+			var p = Math.min (1, Math.abs ( py - svg._mid ) / svg._half);
+			var tm = clipIn ( clip ) + px / svg._cw * clipLen ( clip );
+			return {
+				px: px,
+				py: py,
+				p: p,
+				t: Math.max (clipIn ( clip ), Math.min (clipOut ( clip ), tm)),
+				cx: e.clientX - r.left,
+				cy: e.clientY - r.top
+			};
+		}
+
+		function envHit ( clip, svg, px, py ) {
+			var env = clip.env;
+			if (!env) return null;
+			var a = clipIn ( clip );
+			var b = clipOut ( clip );
+			for (var i = 0; i < env.length; ++i) {
+				if (env[i].time < a || env[i].time > b) continue;
+				var x = envCx ( clip, svg, env[i].time );
+				if (Math.abs ( x - px ) > ENV_HIT) continue;
+				var y = envP ( env[i].val ) * svg._half;
+				if (Math.abs ( py - (svg._mid - y) ) <= ENV_HIT ||
+					Math.abs ( py - (svg._mid + y) ) <= ENV_HIT) return env[i];
+			}
+			return null;
+		}
+
+		function drawEnvSvg ( clip, svg ) {
+			var env = clip.env;
+			var edit = envEditing ( clip );
+			var cw = svg._cw;
+			var ch = svg._ch;
+			var mid = svg._mid = (ch - 8) / 2;
+			var half = svg._half = Math.max (6, mid - 4);
+
+			if (((!env || !env.length) || !env_line) && !edit) {
+				svg.style.display = 'none';
+				svg.innerHTML = '';
+				return ;
+			}
+			svg.style.display = 'block';
+
+			var E = envLib ();
+			var on = clipEnvOn ( clip );
+			var col = on ? '#ffd646' : '#8a939c';
+			var a = clipIn ( clip );
+			var b = clipOut ( clip );
+			var out = '';
+			var i;
+
+			if (edit) {
+				var refs = [[1, '0 dB', 0.4], [0.5012, '-6', 0.2], [0.2512, '-12', 0.18]];
+				for (i = 0; i < refs.length; ++i) {
+					var ry = envP ( refs[i][0] ) * half;
+					out += '<path d="M0 ' + (mid - ry).toFixed (1) + 'H' + cw + 'M0 ' + (mid + ry).toFixed (1) + 'H' + cw +
+						'" stroke="rgba(217,217,85,' + refs[i][2] + ')" stroke-dasharray="4 4" fill="none"/>';
+					if (i < 2) out += '<text x="4" y="' + (mid - ry - 2).toFixed (1) +
+						'" fill="rgba(217,217,85,.75)" font-size="9" font-family="Arial">' + refs[i][1] + '</text>';
+				}
+			}
+
+			if (env && env.length && E) {
+				var xs = [0];
+				var vs = [E.at ( env, a )];
+				for (i = 0; i < env.length; ++i) {
+					if (env[i].time <= a || env[i].time >= b) continue;
+					xs.push ( envXOf ( clip, svg, env[i].time ) );
+					vs.push ( env[i].val );
+				}
+				xs.push ( cw );
+				vs.push ( E.at ( env, b ) );
+
+				var top = '';
+				var bot = '';
+				var back = '';
+				for (i = 0; i < xs.length; ++i) {
+					var yy = envP ( vs[i] ) * half;
+					top += (i ? 'L' : 'M') + xs[i].toFixed (1) + ' ' + (mid - yy).toFixed (1);
+					bot += (i ? 'L' : 'M') + xs[i].toFixed (1) + ' ' + (mid + yy).toFixed (1);
+				}
+				for (i = xs.length - 1; i >= 0; --i)
+					back += 'L' + xs[i].toFixed (1) + ' ' + (mid + envP ( vs[i] ) * half).toFixed (1);
+
+				out += '<path d="' + top + back + 'Z" fill="' + (on ? 'rgba(255,214,70,.10)' : 'rgba(138,147,156,.08)') + '"/>';
+				out += '<path d="' + top + '" stroke="' + col + '" stroke-width="1.5" fill="none" stroke-linejoin="round"/>';
+				out += '<path d="' + bot + '" stroke="' + col + '" stroke-width="1.5" fill="none" stroke-linejoin="round"/>';
+
+				if (edit)
+					for (i = 0; i < env.length; ++i) {
+						if (env[i].time < a || env[i].time > b) continue;
+						var cx = envCx ( clip, svg, env[i].time );
+						var cy = envP ( env[i].val ) * half;
+						var fill = env[i] === env_sel ? '#ffffff' : (env[i] === env_hover ? '#5af2ff' : col);
+						var rad = env[i] === env_sel ? 5.5 : 4.5;
+						out += '<circle cx="' + cx.toFixed (1) + '" cy="' + (mid - cy).toFixed (1) + '" r="' + rad +
+							'" fill="' + fill + '" stroke="rgba(0,0,0,.75)"/>';
+						out += '<circle cx="' + cx.toFixed (1) + '" cy="' + (mid + cy).toFixed (1) + '" r="' + rad +
+							'" fill="' + fill + '" stroke="rgba(0,0,0,.75)"/>';
+					}
+			}
+			svg.innerHTML = out;
+		}
+
+		function redrawEnv ( clip ) {
+			if (env_raf) return ;
+			env_raf = w.requestAnimationFrame (function () {
+				env_raf = 0;
+				var ce = clip_els[clip.id];
+				var svg = ce && ce._env;
+				if (svg) drawEnvSvg ( clip, svg );
+			});
+		}
+
+		function showEnvInfo ( svg, p, pt ) {
+			var info = svg._info;
+			if (!info) return ;
+			if (!p || !pt) { info.style.display = 'none'; return ; }
+			var clip = svg._clip;
+			info.textContent = envClock ( envTl ( clip, pt.time ) ) + '   ' + envDbText ( pt.val );
+			info.style.left = Math.max (2, Math.min (p.cx + 12, svg._cw - 140)) + 'px';
+			info.style.top = Math.max (2, p.cy - 24) + 'px';
+			info.style.display = 'block';
+		}
+
+		function commitEnv ( prev, desc ) {
+			pushState ( prev, desc );
+			queuePlayRefresh ( true );
+			app.fireEvent ('DidUpdateMultitrack');		// 工具列也會因此更新
+		}
+
+		function removeEnvPoint ( clip, svg, pt ) {
+			var i = clip.env ? clip.env.indexOf ( pt ) : -1;
+			if (i < 0) return ;
+			var prev = cloneState ();
+			clip.env.splice ( i, 1 );
+			fixEnv ( clip );
+			if (env_sel === pt) env_sel = null;
+			if (env_hover === pt) env_hover = null;
+			showEnvInfo ( svg, null );
+			drawEnvSvg ( clip, svg );
+			commitEnv ( prev, tL ('mt.desc.env_edit', '編輯波封', 'Edit Envelope') );
+		}
+
+		function buildEnvOverlay ( ce, clip, cw, ch ) {
+			var edit = envEditing ( clip );
+			if (!edit && !(env_line && clip.env && clip.env.length)) {
+				ce._env = null;
+				return ;
+			}
+
+			var svg = d.createElementNS ( SVGNS, 'svg' );
+			svg.setAttribute ('class', 'pk_mt_env' + (edit ? ' pk_mt_env_edit' : '') + (clipEnvOn ( clip ) ? '' : ' pk_mt_env_off'));
+			svg.setAttribute ('viewBox', '0 0 ' + cw + ' ' + ch);
+			svg.setAttribute ('preserveAspectRatio', 'none');
+			svg._cw = cw;
+			svg._ch = ch;
+			svg._clip = clip;
+			ce._env = svg;
+			ce.appendChild ( svg );
+			drawEnvSvg ( clip, svg );
+			if (!edit) return ;
+
+			var info = d.createElement ('div');
+			info.className = 'pk_mt_env_info';
+			ce.appendChild ( info );
+			svg._info = info;
+
+			var drag = null;
+			var rc_eat = false;
+
+			svg.addEventListener ('touchstart', function ( e ) { e.stopPropagation (); e.preventDefault (); }, {passive:false});
+			svg.addEventListener ('mousedown', function ( e ) {
+				rc_eat = false;
+				if (e.button !== 2) { e.stopPropagation (); return ; }
+				var p = envPos ( e, clip, svg );
+				var pt = p && envHit ( clip, svg, p.px, p.py );
+				if (!pt) return ;							// 沒點到控制點：維持原本的右鍵選單
+				e.preventDefault ();
+				e.stopPropagation ();
+				rc_eat = true;
+				removeEnvPoint ( clip, svg, pt );
+			});
+			svg.addEventListener ('mouseup', function ( e ) {
+				if (e.button === 2 && rc_eat) { rc_eat = false; e.preventDefault (); e.stopPropagation (); }
+			});
+			svg.addEventListener ('contextmenu', function ( e ) {
+				var p = envPos ( e, clip, svg );
+				if (p && envHit ( clip, svg, p.px, p.py )) { e.preventDefault (); e.stopPropagation (); }
+			});
+
+			svg.addEventListener ('pointerdown', function ( e ) {
+				if (e.button > 0) return ;
+				var p = envPos ( e, clip, svg );
+				if (!p) return ;
+				e.preventDefault ();
+				e.stopPropagation ();
+				try { svg.setPointerCapture ( e.pointerId ); } catch (x) {}
+				focusMain ();
+
+				var prev = cloneState ();
+				var pt = envHit ( clip, svg, p.px, p.py );
+				var added = false;
+				if (!pt) {
+					if (clip.env && clip.env.length >= ENV_MAX) {
+						OneUp (tL ('mt.msg.env_max', '波封控制點已達上限', 'Envelope point limit reached'), 1200);
+						return ;
+					}
+					if (!clip.env || !clip.env.length)		// 第一次點：先在片段頭尾放兩個 0 dB 錨點，點一下只會做出一個凹陷，不會整段變小聲
+						clip.env = [{time: clipIn ( clip ), val: 1}, {time: clipOut ( clip ), val: 1}];
+					pt = {time: p.t, val: envPGain ( p.p )};
+					clip.env.push ( pt );
+					added = true;
+					fixEnv ( clip );
+					if (clip.env_off) {					// 新增控制點 = 想聽波封，自動開啟
+						clip.env_off = false;
+						svg.setAttribute ('class', 'pk_mt_env pk_mt_env_edit');
+					}
+				}
+				env_sel = pt;
+				/* 頭尾錨點（片段頭尾或檔案頭尾）只動音量、時間鎖住 */
+				var lk = 0.0005;
+				drag = {pt: pt, prev: prev, moved: false, added: added,
+					lock: Math.abs ( pt.time - clipIn ( clip ) ) < lk || Math.abs ( pt.time - clipOut ( clip ) ) < lk ||
+						pt.time < lk || pt.time > clip.buffer.duration - lk};
+				envState ();
+				showEnvInfo ( svg, p, pt );
+				drawEnvSvg ( clip, svg );
+			});
+
+			svg.addEventListener ('pointermove', function ( e ) {
+				var p = envPos ( e, clip, svg );
+				if (!p) return ;
+
+				if (drag) {
+					e.preventDefault ();
+					e.stopPropagation ();
+					var env = clip.env;
+					var i = env.indexOf ( drag.pt );
+					if (i < 0) return ;
+					var lo = Math.max ( clipIn ( clip ), i > 0 ? env[i - 1].time + ENV_GAP : 0 );
+					var hi = Math.min ( clipOut ( clip ), i < env.length - 1 ? env[i + 1].time - ENV_GAP : clipOut ( clip ) );
+					if (!e.shiftKey && !drag.lock && hi >= lo) drag.pt.time = Math.max (lo, Math.min (hi, p.t));	// Shift = 只動音量、鎖住時間
+					drag.pt.val = envPGain ( p.p );
+					drag.moved = true;
+					showEnvInfo ( svg, p, drag.pt );
+					drawEnvSvg ( clip, svg );
+					queuePlayRefresh ( false );				// 播放中：約 1 秒內更新聲音，放開時立即更新
+					return ;
+				}
+
+				var h = envHit ( clip, svg, p.px, p.py );
+				if (h !== env_hover) {
+					env_hover = h;
+					svg.style.cursor = h ? 'pointer' : 'crosshair';
+					drawEnvSvg ( clip, svg );
+				}
+				showEnvInfo ( svg, p, h );
+			});
+
+			function end ( e ) {
+				if (!drag) return ;
+				e.stopPropagation ();
+				var dg = drag;
+				drag = null;
+				try { svg.releasePointerCapture ( e.pointerId ); } catch (x) {}
+				if (dg.moved || dg.added) {
+					fixEnv ( clip );
+					commitEnv ( dg.prev, tL ('mt.desc.env_edit', '編輯波封', 'Edit Envelope') );
+				}
+				showEnvInfo ( svg, null );
+				drawEnvSvg ( clip, svg );
+			}
+			svg.addEventListener ('pointerup', end);
+			svg.addEventListener ('pointercancel', end);
+			svg.addEventListener ('pointerleave', function () {
+				if (drag) return ;
+				if (env_hover) { env_hover = null; drawEnvSvg ( clip, svg ); }
+				showEnvInfo ( svg, null );
+			});
+		}
+
+		/* 波封工具列（envelope-ui.js）和單軌共用；多軌時它透過下面的 Env* 介面操作「選取的片段」 */
+		function envState () {
+			app.fireEvent ('DidMtEnvState');
+		}
+
+		function envClip () {
+			return findClip ( selected_clip );
+		}
+
+		function toggleEnvEdit ( val ) {
+			env_edit = val === undefined ? !env_edit : !!val;
+			env_sel = env_hover = env_drag = null;
+			render ();
+			envState ();
+			if (env_edit && !selected_clip)
+				OneUp (tL ('mt.msg.env_pick', '先選一個片段，再點它的波形新增控制點', 'Select a clip, then click its waveform to add points'), 2200);
+			return true;
+		}
+
+		function setClipEnvUse ( clip, use ) {
+			if (!clip || !clip.env || !clip.env.length) {
+				OneUp (tL ('mt.msg.env_none', '這個片段還沒有波封', 'This clip has no envelope yet'), 1200);
+				return true;
+			}
+			if (!!clip.env_off === !use) return true;
+			var prev = cloneState ();
+			clip.env_off = !use;
+			commitEnv ( prev, tL ('mt.desc.env_toggle', '切換波封', 'Toggle Envelope') );
+			render ();
+			OneUp (clip.env_off ? tL ('mt.msg.env_off', '波封：停用（原音量）', 'Envelope: off (original level)') :
+				tL ('mt.msg.env_on', '波封：啟用', 'Envelope: on'), 900);
+			return true;
+		}
+
+		function toggleClipEnv ( clip ) {
+			return setClipEnvUse ( clip, !!(clip && clip.env_off) );
+		}
+
+		function clearClipEnv ( clip ) {
+			if (!clip || !clip.env || !clip.env.length) return true;
+			var prev = cloneState ();
+			clip.env = null;
+			clip.env_off = false;
+			env_sel = env_hover = null;
+			commitEnv ( prev, tL ('mt.desc.env_clear', '清除波封', 'Clear Envelope') );
+			render ();
+			OneUp (tL ('mt.msg.env_cleared', '已清除波封', 'Envelope cleared'), 900);
+			return true;
+		}
+
+		/* 烘焙：把波封乘進這個片段的音訊（新 buffer，不動到其他共用同一 buffer 的片段），波封清除，可復原 */
+		function bakeClipEnv ( clip ) {
+			var E = envLib ();
+			if (!clip || !E || !clipEnvOn ( clip ) || envIsUnity ( clip.env )) {
+				OneUp (tL ('mt.msg.env_nobake', '沒有需要烘焙的波封', 'Nothing to bake'), 1200);
+				return true;
+			}
+			var prev = cloneState ();
+			var buf = copyClipBuffer ( clip );
+			var chans = [];
+			for (var c = 0; c < buf.numberOfChannels; ++c) chans.push ( buf.getChannelData ( c ) );
+			E.applyToChannels ( chans, clip.env, buf.sampleRate, clipIn ( clip ) );
+
+			clip.buffer = buf;
+			clip.in = 0;
+			clip.out = buf.duration;
+			clip.env = null;
+			clip.env_off = false;
+			env_sel = env_hover = null;
+			clampClipFades ( clip );
+			commitEnv ( prev, tL ('mt.desc.env_bake', '烘焙波封', 'Bake Envelope') );
+			render ();
+			OneUp (tL ('mt.msg.env_baked', '已烘焙進音訊', 'Envelope baked into audio'), 1200);
+			return true;
 		}
 
 		function selectClip ( clip ) {
@@ -2570,11 +3057,31 @@
 			mt_context.addOption (t('mt.ctx.fade_out'), function () {
 				doContextClip (function () { applyFx ('FadeOut'); });
 			}, false);
+			/* [新增] 波封選項（接在最後，不影響上面 a[6] 的索引） */
+			mt_context.addOption (tL ('mt.ctx.env_edit_on', '波封：編輯模式', 'Envelope: Edit Mode'), function () {
+				doContextClip (function () { toggleEnvEdit (); });
+			}, false);
+			mt_context.addOption (tL ('mt.ctx.env_use', '波封：停用', 'Envelope: Disable'), function () {
+				doContextClip ( toggleClipEnv );
+			}, false);
+			mt_context.addOption (tL ('mt.ctx.env_bake', '波封：烘焙進音訊', 'Envelope: Bake into Audio'), function () {
+				doContextClip ( bakeClipEnv );
+			}, false);
+			mt_context.addOption (tL ('mt.ctx.env_clear', '波封：清除', 'Envelope: Clear'), function () {
+				doContextClip ( clearClipEnv );
+			}, false);
 			mt_context.onOpen = function ( menu, div ) {
 				var a = div.childNodes;
 				var x = xfadeState ( context_clip );
 				a[6].innerHTML = x === 2 ? t('mt.ctx.crossfade_off') : t('mt.ctx.crossfade_on');
 				a[6].className = 'pk_ctx_action' + (x ? '' : ' pk_inact');
+				/* [新增] 波封選項的文字與可用狀態：9 編輯模式、10 啟用／停用、11 烘焙、12 清除 */
+				var has_env = !!(context_clip && context_clip.env && context_clip.env.length);
+				a[9].innerHTML = env_edit ? tL ('mt.ctx.env_edit_off', '波封：結束編輯', 'Envelope: Exit Edit Mode') : tL ('mt.ctx.env_edit_on', '波封：編輯模式', 'Envelope: Edit Mode');
+				a[10].innerHTML = context_clip && context_clip.env_off ? tL ('mt.ctx.env_enable', '波封：啟用', 'Envelope: Enable') : tL ('mt.ctx.env_use', '波封：停用', 'Envelope: Disable');
+				a[10].className = 'pk_ctx_action' + (has_env ? '' : ' pk_inact');
+				a[11].className = 'pk_ctx_action' + (has_env ? '' : ' pk_inact');
+				a[12].className = 'pk_ctx_action' + (has_env ? '' : ' pk_inact');
 				Pause ();
 			};
 
@@ -3862,6 +4369,8 @@
 				out: buffer.duration,
 				fi: 0,
 				fo: 0,
+				env: null,		// [新增]
+				env_off: false,	// [新增]
 				name: name || 'Audio',
 				buffer: buffer
 			};
@@ -3896,6 +4405,8 @@
 				out: clipOut ( clip ),
 				fi: clip.fi || 0,
 				fo: clip.fo || 0,
+				env: cloneEnv ( clip.env ),			// [新增]
+				env_off: !!clip.env_off,			// [新增]
 				name: clip.name
 			};
 			app.fireEvent ('DidCopy', buffer);
@@ -3933,6 +4444,8 @@
 				out: clipOut ( clip ),
 				fi: clip.fi || 0,
 				fo: clip.fo || 0,
+				env: cloneEnv ( clip.env ),			// [新增]
+				env_off: !!clip.env_off,			// [新增]
 				name: clip.name,
 				buffer: clip.buffer
 			};
@@ -4281,6 +4794,8 @@
 				clip.out = meta.out;
 				clip.fi = meta.fi || 0;
 				clip.fo = meta.fo || 0;
+				clip.env = cloneEnv ( meta.env );		// [新增]
+				clip.env_off = !!meta.env_off;			// [新增]
 			}
 			clips.push ( clip );
 			selected_track = track;
@@ -4365,6 +4880,11 @@
 
 				addSteps (from, to);
 			}
+			/* [新增] 片段波封：每個控制點都是一個折點，點之間用線性漸變（和 envelope.js 的 at() 完全一致） */
+			if (clipEnvOn ( clip ))
+				for (var ei = 0; ei < clip.env.length; ++ei)
+					addPoint ( envTl ( clip, clip.env[ei].time ) );
+
 			points.push ({t: end, v: base * clipGainAt (clip, end)});
 
 			points.sort (function ( a, b ) {
@@ -5726,6 +6246,8 @@
 				out: clipOut ( clip ),
 				fi: 0,
 				fo: clip.fo || 0,
+				env: cloneEnv ( clip.env ),			// [新增] 波封存「音檔來源時間」，兩半各留一份完整曲線，位置不會錯位
+				env_off: !!clip.env_off,			// [新增]
 				name: clip.name,
 				buffer: clip.buffer
 			};
@@ -5746,6 +6268,23 @@
 		}
 
 		q.IsOn = IsOn;
+		/* [新增] 波封工具列（envelope-ui.js）在多軌時使用的介面，全部作用在「選取的片段」 */
+		q.EnvEdit = toggleEnvEdit;		// EnvEdit ()：切換；EnvEdit (true|false)
+		q.EnvState = function () {
+			var c = envClip ();
+			var has = !!(c && c.env && c.env.length);
+			return {editing: env_edit, clip: !!c, has: has, use: has && !c.env_off, sel: !!env_sel, line: env_line};
+		};
+		q.EnvUse = function ( v ) { return setClipEnvUse ( envClip (), !!v ); };
+		q.EnvLine = function () { env_line = !env_line; render (); envState (); };
+		q.EnvClear = function () { var r = clearClipEnv ( envClip () ); envState (); return r; };
+		q.EnvBake = function () { var r = bakeClipEnv ( envClip () ); envState (); return r; };
+		q.EnvDelSel = function () {
+			var c = envClip ();
+			var ce = c && clip_els[c.id];
+			if (c && ce && ce._env && env_sel) removeEnvPoint ( c, ce._env, env_sel );
+			envState ();
+		};
 		q.ExportSession = ExportSession;
 		q.LoadSessionBuffer = LoadSessionBuffer;
 		q.LoadSessionFiles = LoadSessionFiles;
@@ -6039,3 +6578,5 @@
 
 	PKAE._deps.multitrack = PKMultitrack;
 })( window, document, PKAudioEditor );
+
+

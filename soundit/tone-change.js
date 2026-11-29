@@ -83,6 +83,12 @@
  *       單字本調：只比對基本聲調；選單也只列基本聲調（變調規則日後只會用在這類音檔）。
  *     記住：pk_tc_prefs.kind。
  *
+ * [v10 頁籤化]
+ *   - 「學習」不再是蓋在面板上的浮層（窗內窗）：視窗標題下方改成兩個頁籤「轉換」「學習（★ 筆數）」。
+ *     轉換＝原本整個畫面；學習＝學習管理（記住／匯出入／清除／逐筆改聲調、刪除、試聽）。學習頁籤頂端顯示目前語言與基準。
+ *     浮動視窗切到「學習」時高度維持與「轉換」相同；Esc 在學習頁籤＝回到轉換；頁籤支援 ← → Home End。移除標題的 ⓘ 鈕與頁尾的 ★ 鈕。
+ *   - 「重新讀取」移到音高圖左上角（半透明小膠囊，需要重讀時變主色）；圖上的「Hz」改到左下角，最上方的 Hz 刻度讓出位置。
+ *
  * 載入：index.html 在 PKAudioEditor.init 之後呼叫 PKToneChange.attach ( editor )
  * 事件：RequestActionToneChange
  * 需要：tone-systems.js、timepitch-f0.js、timepitch-speech.js、timepitch-psola.js、timepitch-engine.js
@@ -98,7 +104,9 @@
 
 	/* [新增] 自動變調（依「聲調」設定的對應規則改調）開關：false＝暫不提供，每列「改成」只有「不變」與手動指定 */
 	var AUTO_MAP = false;
-	var MAX_SEC = 20, MIN_VOICED = 5, NAME = 'tonechange', LS_KEY = 'pk_tc_prefs';
+	var MAX_SEC = 20, MIN_VOICED = 5, NAME = 'tonechange', LS_KEY = 'pk_tc_prefs', OPEN_KEY = 'pk_tc_open', TAB_KEY = 'pk_tc_tab';
+	/* [新增] 重新整理後要還原的頁籤（只在啟動還原時用一次） */
+	var bootTab = '';
 
 	function tf ( key, zh, en ) {
 		var s = w.PKLocale ? w.PKLocale.t ( key ) : key;
@@ -460,6 +468,10 @@
 			removeTone: function ( lang, acc, tone ) {
 				var d = load (); d.items = d.items.filter ( function ( it ) { return !( it.l === lang && it.a === acc && it.t === tone ); } ); save ();
 			},
+			/* [新增] 這個語言＋腔調的樣本清單（新的在前）、刪除單筆、改單筆的聲調 */
+			list: function ( lang, acc ) { return load ().items.filter ( function ( it ) { return it.l === lang && it.a === acc; } ).reverse (); },
+			removeKey: function ( k ) { var d = load (); d.items = d.items.filter ( function ( it ) { return it.k !== k; } ); save (); },
+			setTone: function ( k, tone ) { var d = load (), i; for (i = 0; i < d.items.length; ++i) if (d.items[ i ].k === k) { d.items[ i ].t = tone; save (); return true; } return false; },
 			undoLast: function ( lang, acc ) {
 				var d = load (), i;
 				for (i = d.items.length - 1; i >= 0; --i) if (d.items[ i ].l === lang && d.items[ i ].a === acc) { d.items.splice ( i, 1 ); save (); return true; }
@@ -699,11 +711,11 @@
 		'.pk_tc{position:relative;background:var(--tc-bg);color:var(--tc-fg);border:1px solid var(--tc-bd);border-radius:12px;width:min(760px,96vw);max-height:94vh;overflow:hidden;display:flex;flex-direction:column;padding:10px 14px;box-sizing:border-box;font:13px/1.4 var(--ff,system-ui,"Noto Sans TC",sans-serif);box-shadow:0 10px 40px rgba(0,0,0,.45)}' +
 		'.pk_tc_docked .pk_tc{width:100%;height:100%;max-height:none;border-radius:0;box-shadow:none;border-width:0 0 0 1px}.pk_tc_dkl .pk_tc{border-width:0 1px 0 0}' +
 		/* 標題列（可拖：拖到畫面左右邊緣＝停靠；停靠後拖離＝浮動） */
-		'.pk_tc_hd{display:flex;align-items:center;justify-content:space-between;gap:4px 10px;flex-wrap:wrap;margin-bottom:6px;cursor:move;user-select:none;-webkit-user-select:none;touch-action:none}' +
+		'.pk_tc_hd{display:flex;align-items:flex-end;justify-content:space-between;gap:4px 10px;flex-wrap:nowrap;margin-bottom:8px;border-bottom:1px solid var(--tc-bd);cursor:move;user-select:none;-webkit-user-select:none;touch-action:none}' +
 		'.pk_tc_ttl{font-size:16px;font-weight:600}.pk_tc_hr{display:flex;align-items:center;gap:8px}' +
 		'.pk_tc_x{width:26px;height:26px;padding:0;border-radius:50%;border:1px solid var(--tc-bd);background:var(--tc-bg);color:var(--tc-fg1);font-size:13px;line-height:1;cursor:pointer}.pk_tc_x:hover{color:var(--tc-fg);border-color:var(--tc-bdh)}' +
 		'.pk_tc_dks{display:flex;gap:2px}.pk_tc button.pk_tc_dkb{width:auto;height:auto;padding:3px 4px;line-height:0;border:0;border-radius:3px;background:none;color:var(--tc-fg2);cursor:pointer}.pk_tc button.pk_tc_dkb:hover{color:var(--tc-fg);background:var(--tc-bg3)}.pk_tc button.pk_tc_dkb.on{color:var(--tc-ac)}' +
-		'@media (max-width:760px){.pk_tc_dks{display:none}}' +
+		'@media (max-width:760px){.pk_tc_dks{display:none}}.pk_tc button.pk_tc_dkb{padding:5px 6px;color:var(--tc-ac)}' +
 		'.pk_tc_bd{flex:1 1 auto;min-height:0;overflow:auto;display:flex;flex-direction:column}.pk_tc_bd>*{flex:none}' +
 				'.pk_tc_bar{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;margin:0 0 8px}.pk_tc_bar>span{white-space:nowrap}' +
 		/* 按鈕 */
@@ -750,11 +762,11 @@
 		'.pk_tc_nw .pk_tc_tm,.pk_tc_nw .pk_tc_cf{display:none}.pk_tc_nw .pk_tc_ttl{font-size:15px}' +
 		/* [修改] 窄版：不顯示「信心」欄（低信心仍由整列底色標示）；原聲調只顯示調值數字，選單縮窄、欄距與按鈕縮小 */
 		'.pk_tc_nw th,.pk_tc_nw td{padding:2px 4px}' +
-		'.pk_tc_nw td select{padding:0 2px}.pk_tc_nw td select[data-r=from]{width:54px}.pk_tc_nw td select[data-r=to]{width:88px}' +
+		'.pk_tc_nw td select{padding:0 2px}.pk_tc_nw td select[data-r=from]{width:54px}.pk_tc_nw td select[data-r=to]{min-width:40px}' +
 		'.pk_tc_nw td input[type=text]{width:40px}.pk_tc_nw .pk_tc_cell{gap:2px}' +
 		'.pk_tc_nw button.pk_tc_p{min-width:0;padding:0 5px;margin-right:2px}.pk_tc_nw button.pk_tc_rst{padding:0 4px;min-width:20px}' +
 		'.pk_tc_nw th select.pk_tc_hs{width:52px;margin-left:2px}' +
-		'.pk_tc_xs .pk_tc_mg{grid-template-columns:1fr 1fr;gap:4px 6px}.pk_tc_xs .pk_tc_mg label{font-size:12px}.pk_tc_xs .pk_tc_rl span{display:none}' +
+		'.pk_tc_xs .pk_tc_mg{grid-template-columns:1fr 1fr;gap:4px 6px}.pk_tc_xs .pk_tc_mg label{font-size:12px}.pk_tc_nw .pk_tc_rl span{display:none}' +
 		/* 過期／選取範圍提示 */
 		'.pk_tc_nt2{display:none;margin:0 0 6px;padding:3px 8px;border-radius:6px;font-size:12px}.pk_tc_nt2.on{display:block}.pk_tc_nt2.st{background:var(--tc-lo);color:var(--tc-rec)}.pk_tc_nt2.sl{background:var(--tc-acs);color:var(--tc-fg1)}' +
 		/* 底部固定 */
@@ -766,12 +778,39 @@
 		'body.pk_tcd_l #app>:not(.pk_hdr):not(.pk_tbc):not(.pk_ttip){margin-left:var(--pk_tcw)}' +
 		'body.pk_tcd_r #app>:not(.pk_hdr):not(.pk_tbc):not(.pk_ttip){margin-right:var(--pk_tcw)}' +
 		'body.pk_tcd_l #app>.pk_dck,body.pk_tcd_r #app>.pk_dck{width:auto}' +
-		/* 說明視窗（蓋在面板內） */
-		'.pk_tc_pop{display:none;position:absolute;inset:0;z-index:5;background:rgba(0,0,0,.35);border-radius:inherit;align-items:center;justify-content:center}' +
-		'.pk_tc_pi{background:var(--tc-bg);color:var(--tc-fg);border:1px solid var(--tc-bd);border-radius:10px;width:min(560px,92%);max-height:82%;display:flex;flex-direction:column;box-shadow:0 6px 24px rgba(0,0,0,.35)}' +
-		'.pk_tc_ph{display:flex;align-items:center;justify-content:space-between;padding:10px 14px;border-bottom:1px solid var(--tc-bd);font-size:15px;font-weight:600}' +
-		'.pk_tc_pb{padding:10px 14px 4px;overflow:auto}.pk_tc_pb>div{margin:0 0 10px;font-size:13px;line-height:1.55}.pk_tc_pb>div:empty{display:none}' +
-		'.pk_tc_regw,.pk_tc_warn{color:var(--tc-warn)}.pk_tc_nfo{color:var(--tc-fg1)}.pk_tc_note{color:var(--tc-fg2)}' +
+		/* [v10] 頁籤：轉換／學習（取代原本蓋在面板上的「學習」浮層） */
+		'.pk_tc_tabs{flex:none;display:flex;gap:2px;margin:0}.pk_tc_hd .pk_tc_hr{padding-bottom:3px}' +
+		'.pk_tc button.pk_tc_tab{height:30px;margin:0 0 -1px;padding:0 14px;border:0;border-bottom:2px solid transparent;border-radius:0;background:none;color:var(--tc-fg1);font:inherit;cursor:pointer;white-space:nowrap}' +
+		'.pk_tc button.pk_tc_tab:hover{color:var(--tc-fg);background:var(--tc-bg1)}.pk_tc button.pk_tc_tab.on{color:var(--tc-ac);border-bottom-color:var(--tc-ac);font-weight:600;background:none}' +
+		'.pk_tc_lv{display:none;flex:1 1 auto;min-height:0;flex-direction:column}.pk_tc_tl .pk_tc_lv{display:flex}.pk_tc_tl .pk_tc_bd,.pk_tc_tl .pk_tc_ft{display:none}' +
+		'.pk_tc_cfm{position:absolute;inset:0;z-index:20;display:flex;align-items:center;justify-content:center;padding:16px;background:rgba(0,0,0,.45);border-radius:inherit}' +
+		'.pk_tc_cfc{width:min(340px,100%);padding:16px 18px 14px;background:var(--tc-bg);color:var(--tc-fg);border:1px solid var(--tc-bdh);border-radius:12px;box-shadow:0 8px 28px rgba(0,0,0,.4)}' +
+		'.pk_tc_cft{font-size:15px;font-weight:600;margin:0 0 6px}.pk_tc_cfx{font-size:13px;line-height:1.6;color:var(--tc-fg1)}.pk_tc_cfb{display:flex;justify-content:flex-end;gap:8px;margin-top:14px}' +
+		'.pk_tc button.pk_tc_b.dgp{background:var(--tc-rec);border-color:var(--tc-rec);color:#fff}' +
+		'.pk_tc_ov{flex:none;display:flex;flex-wrap:wrap;gap:6px;margin:0 0 8px}' +
+		'.pk_tc button.pk_tc_oc{height:26px;padding:0 10px;border:1px solid var(--tc-bd);border-radius:13px;background:var(--tc-bg);color:var(--tc-fg);font:inherit;font-size:12px;cursor:pointer;white-space:nowrap;display:inline-flex;align-items:center;gap:5px}' +
+		'.pk_tc button.pk_tc_oc i{font-style:normal;font-size:11px;color:var(--tc-ac)}' +
+		'.pk_tc button.pk_tc_oc.z{color:var(--tc-fg2);background:transparent;border-style:dashed;cursor:default}' +
+		'.pk_tc button.pk_tc_oc.on{background:var(--tc-acs);border-color:var(--tc-ac);color:var(--tc-ac)}' +
+		'.pk_tc_lv{position:relative}' +
+		'.pk_tc_lvn{font-size:12px;font-weight:600;color:var(--tc-fg1);white-space:nowrap}' +
+		'.pk_tc_ft .pk_tc_advp .pk_tc_rgi .pk_tc_f{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 10px;font-size:12px}.pk_tc_rgi .pk_tc_rgs{margin:0}' +
+		'.pk_tc button.pk_tc_rm{color:var(--tc-fg2);font-size:13px}.pk_tc button.pk_tc_rm.on{color:var(--tc-ac)}' +
+		'.pk_tc_lv .pk_tc_nfo{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;font-size:13px;line-height:1.55}' +
+		'.pk_tc_rg{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;font-weight:400;color:var(--tc-fg2)}' +
+		'.pk_tc_nfo{color:var(--tc-fg1)}.pk_tc_note{color:var(--tc-fg2)}' +
+		/* [新增] 學習視窗：統計卡、聲調標籤、選項、按鈕列 */
+		'.pk_tc_lw{display:flex;flex-direction:column;gap:10px;flex:1 1 auto;min-height:0}.pk_tc_lsec{display:flex;flex-direction:column;flex:1 1 auto;min-height:0}' +
+		'.pk_tc_lt{flex:none;display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px;margin-bottom:6px}.pk_tc_lt .pk_tc_lh{margin:0}.pk_tc_lt .pk_tc_gap{flex:1 1 auto}.pk_tc_lt select{max-width:150px;height:26px}.pk_tc_lt .pk_tc_lk{font-size:12px}' +
+		'.pk_tc_ll{flex:1 1 auto;min-height:72px;overflow:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:6px 8px;align-content:start;padding:1px}' +
+		'.pk_tc_lr{display:flex;align-items:center;gap:6px;min-width:0;padding:3px 4px;border:1px solid var(--tc-bd);border-radius:8px;cursor:pointer}.pk_tc_lr:hover{background:var(--tc-bg1)}.pk_tc_lr.on{background:var(--tc-acs);border-color:var(--tc-ac)}.pk_tc_lr select{flex:0 1 auto;min-width:0;max-width:100%;height:26px}.pk_tc_lr .pk_tc_gap{flex:1 1 0;min-width:0;align-self:stretch}' +
+		'.pk_tc button.pk_tc_lp{flex:none;width:24px;height:24px;padding:0;border:0;border-radius:50%;background:transparent;color:var(--tc-ac);font-size:11px;line-height:1;cursor:pointer}.pk_tc button.pk_tc_lp:hover{background:var(--tc-acs)}' +
+		'.pk_tc button.pk_tc_lx{flex:none;width:22px;height:22px;padding:0;border:0;border-radius:50%;background:transparent;color:var(--tc-fg2);font-size:11px;line-height:1;cursor:pointer}.pk_tc button.pk_tc_lx:hover{background:var(--tc-lo);color:var(--tc-rec)}' +
+		'.pk_tc_sk{flex:none;background:var(--tc-bg1);border-radius:4px}.pk_tc_sk .mid{stroke:var(--tc-bd);stroke-width:1}.pk_tc_sk polyline{fill:none;stroke:var(--tc-ac);stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}.pk_tc_sk.lo polyline{opacity:.45;stroke-dasharray:3 2}' +
+		'.pk_tc_lh{margin:0 0 6px;font-size:12px;font-weight:600;color:var(--tc-fg2)}.pk_tc_le{font-size:12px;color:var(--tc-fg2)}' +
+		'.pk_tc_lk{display:flex;align-items:center;gap:8px;cursor:pointer}.pk_tc_lk input{margin:0;width:16px;height:16px;accent-color:var(--tc-ac)}' +
+		'.pk_tc_lb{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px}.pk_tc_lb .pk_tc_gap{flex:1 1 auto}' +
+		'.pk_tc button.pk_tc_b.dg{color:var(--tc-rec)}.pk_tc button.pk_tc_b.dg:not([disabled]):hover{border-color:var(--tc-rec);background:var(--tc-lo)}' +
 		/* v5：標題旁的重讀鈕、成對的「標籤＋控制項」（換行時不拆開）、表頭小選單 */
 		'.pk_tc_hl{display:flex;align-items:center;gap:6px 10px;min-width:0;flex-wrap:wrap}' +
 		'.pk_tc_f{display:inline-flex;align-items:center;gap:4px;white-space:nowrap;color:var(--tc-fg1)}' +
@@ -798,7 +837,7 @@
 		'.pk_tc select,.pk_tc input[type=text]{height:24px;font-size:12px;border:1px solid var(--tc-bd);border-radius:6px;background:var(--tc-bg1)}' +
 		'.pk_tc td select,.pk_tc td input[type=text]{height:22px;padding:0 2px;border-color:transparent;background:transparent}' +
 		'.pk_tc td select:hover,.pk_tc td input[type=text]:hover{background:var(--tc-bg3);border-color:transparent}' +
-		'.pk_tc td select[data-r=from]{width:auto;min-width:48px}.pk_tc td select[data-r=to]{width:116px;color:var(--tc-fg2)}' +
+		'.pk_tc td select[data-r=from]{width:auto;min-width:48px}.pk_tc td select[data-r=to]{width:auto;min-width:48px;color:var(--tc-fg2)}' +
 		'.pk_tc tr.pk_tc_ch select[data-r=to]{color:var(--tc-fg);font-weight:500}' +
 		'.pk_tc tr.pk_tc_ov td.pk_tc_tc{background:transparent}.pk_tc tr.pk_tc_ov select[data-r=to]{background:var(--tc-acs);color:var(--tc-ac);border-color:transparent;font-weight:500}' +
 		'.pk_tc_cv{border:0}.pk_tc_tb{border:0}' +
@@ -817,6 +856,10 @@
 		'.pk_tc button.pk_tc_b.pk_tc_pl,.pk_tc button.pk_tc_b.pk_tc_pl:hover{background:var(--tc-ac);color:var(--tc-fgb)}' +
 		'.pk_tc button.pk_tc_p.pk_tc_pl,.pk_tc button.pk_tc_p.pk_tc_pl:hover{background:var(--tc-ac);color:var(--tc-fgb)}' +
 		'.pk_tc_map select{height:24px}' +
+		/* [v10] 「重新讀取」放在音高圖左上角（半透明小膠囊；需要重讀時變主色） */
+		'.pk_tc .pk_tc_cw button.pk_tc_rl{position:absolute;left:6px;top:6px;z-index:4;height:22px;padding:0 9px;border:1px solid var(--tc-bd);font-size:11px;background:color-mix(in srgb,var(--tc-bg) 88%,transparent);color:var(--tc-fg1)}' +
+		'.pk_tc .pk_tc_cw button.pk_tc_rl:hover{background:var(--tc-bg3);color:var(--tc-fg);border-color:var(--tc-bdh)}' +
+		'.pk_tc .pk_tc_cw button.pk_tc_rl.hot,.pk_tc .pk_tc_cw button.pk_tc_rl.hot:hover{background:var(--tc-ac);border-color:var(--tc-ac);color:var(--tc-fgb)}' +
 		/* [新增 v8] 聲調設定：調值、增加聲調面板、額外聲調的移除鈕 */
 		'.pk_tc_mg{grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:6px 14px}' +
 		'.pk_tc_mg label{display:flex;align-items:center;gap:6px}' +
@@ -888,8 +931,27 @@
 			if (app.ui && app.ui.InteractionHandler && !app.ui.InteractionHandler.checkAndSet ( NAME )) return ;
 			try { app.fireEvent ( 'RequestPause' ); } catch (e) {}
 			var src = rd.err ? null : snapshot ( app, rd );
-			cur = open = makeDialog ( app, rd.ws, rd.AU, src, function () { open = false; cur = null; }, rd.err );
+			cur = open = makeDialog ( app, rd.ws, rd.AU, src, function () { open = false; cur = null; try { w.localStorage.removeItem ( OPEN_KEY ); } catch (e) {} }, rd.err );
+			try { w.localStorage.setItem ( OPEN_KEY, '1' ); } catch (e) {}        /* [新增] 記住「面板開著」，重新整理後自動再開 */
 		});
+
+		/* [新增] 重新整理後還原面板：頁面剛開起的 20 秒內，第一次載入完音訊（自動還原上次的音訊）時，
+		 * 若上次離開時面板是開著的就重新開啟（等選取範圍、游標還原完再開，才讀得到同一段選取）。
+		 * 使用者自己按 ✕ 關掉就不會再還原；多軌模式不還原 */
+		var bootAt = Date.now (), booted = false;
+		function bootOpen () {
+			if (booted) return ;
+			booted = true;
+			var on = false, t = '';
+			try { on = w.localStorage.getItem ( OPEN_KEY ) === '1'; t = w.localStorage.getItem ( TAB_KEY ) || ''; } catch (e) {}
+			if (!on || open || Date.now () - bootAt > 20000) return ;
+			w.setTimeout ( function () {
+				if (open || ( app.multitrack && app.multitrack.IsOn && app.multitrack.IsOn () )) return ;
+				bootTab = t === 'l' ? 'l' : '';
+				app.fireEvent ( 'RequestActionToneChange' );
+				bootTab = '';
+			}, 500 );
+		}
 
 		/* 停靠後使用者可能同時剪輯、復原、換檔：音訊一變，快照就過期（只停用「套用」） */
 		[ 'DidUpdateLen', 'StatePush', 'StateDidPop', 'StateClearAll', 'DidUnloadFile' ].forEach ( function ( ev ) {
@@ -905,6 +967,7 @@
 		app.listenFor ( 'DidLoadFile', function () {
 			var ap = loadAppend;
 			loadAppend = false;
+			bootOpen ();
 			if (!cur) return ;
 			cur.checkStale ();
 			cur.onLoaded ( ap );
@@ -969,10 +1032,13 @@
 		back.className = 'pk_tc_back';
 		back.innerHTML =
 			'<div class="pk_tc" role="dialog" aria-modal="true">' +
-				'<div class="pk_tc_hd" data-k="hd"><div class="pk_tc_hl"><div class="pk_tc_ttl">' + esc ( tf ( 'tc.title', '聲調轉換', 'Tone change' ) ) + ' <span data-k="dur" style="font-weight:400;color:var(--tc-fg2);font-size:13px"></span></div>' +
-				'<button type="button" class="pk_tc_b pk_tc_rl" data-k="reload"></button></div>' +
-				'<div class="pk_tc_hr"><button class="pk_tc_b pk_tc_i" data-k="info"></button><span class="pk_tc_dks">' + dkBtn ( 'l' ) + dkBtn ( 'f' ) + dkBtn ( 'r' ) + '</span><button class="pk_tc_x" data-k="close" aria-label="Close">&#10005;</button></div></div>' +
-				'<div class="pk_tc_bd">' +
+				'<div class="pk_tc_hd" data-k="hd">' +
+				'<div class="pk_tc_tabs" role="tablist">' +
+					'<button type="button" class="pk_tc_tab on" role="tab" data-k="tabc" aria-selected="true" title="' + esc ( tf ( 'tc.tab_conv_tip', '聲調轉換', 'Tone change' ) ) + '">' + esc ( tf ( 'tc.tab_conv', '轉換', 'Convert' ) ) + '</button>' +
+					'<button type="button" class="pk_tc_tab" role="tab" data-k="tabl" aria-selected="false" tabindex="-1" title="' + esc ( tf ( 'tc.tab_lrn_tip', '學習管理：已記住的字', 'Learning: remembered syllables' ) ) + '"></button></div>' +
+					'<span data-k="dur" style="display:none"></span>' +
+					'<div class="pk_tc_hr"><span class="pk_tc_dks"><button type="button" class="pk_tc_dkb" data-k="dk"></button></span><button class="pk_tc_x" data-k="close" aria-label="Close">&#10005;</button></div></div>' +
+				'<div class="pk_tc_bd" data-k="bd">' +
 				/* 整份共用：語言、腔調、基準（同一列）；音高圖；音高幅度＋字高 */
 				'<div class="pk_tc_nt2" data-k="note" role="status"></div>' +
 				'<div class="pk_tc_bar">' +
@@ -984,6 +1050,7 @@
 					'<button type="button" class="pk_tc_b" data-k="mapbtn" aria-expanded="false" aria-haspopup="true" title="' + esc ( tf ( 'tc.map_tip', '聲調設定：這個腔調的基本聲調、變調時多出來的調型', 'Tone settings: base tones and extra contours of this variety' ) ) + '"></button>' +
 				'</div>' +
 				'<div class="pk_tc_cw"><canvas class="pk_tc_cv" data-k="cv"></canvas>' +
+					'<button type="button" class="pk_tc_b pk_tc_rl" data-k="reload"></button>' +
 					/* [新增] 點圖上的字就出現的浮動切分工具（只顯示當下可用的項目） */
 					'<div class="pk_tc_chip" data-k="chip" role="toolbar" aria-label="' + esc ( tf ( 'tc.seg', '切分', 'Segments' ) ) + '">' +
 						'<button type="button" class="pk_tc_cb" data-c="split">&#9986; ' + esc ( tf ( 'tc.seg_split', '切開', 'Split' ) ) + '</button>' +
@@ -992,16 +1059,17 @@
 						'<button type="button" class="pk_tc_cb" data-c="reset">&#8634; ' + esc ( tf ( 'tc.seg_reset', '重設', 'Reset' ) ) + '</button></div></div>' +
 				'<div class="pk_tc_pn on" data-p="rows">' +
 					/* 「全部改成」收進「改成」欄的表頭（不常用，不佔版面） */
-					'<div class="pk_tc_tb"><table><thead><tr><th>#</th><th class="pk_tc_tm">' + esc ( tf ( 'tc.time', '時間（秒）', 'Time (s)' ) ) + '</th><th>' + esc ( tf ( 'tc.from', '原聲調', 'Detected' ) ) + '</th><th class="pk_tc_cf">' + esc ( tf ( 'tc.conf', '信心', 'Confidence' ) ) + '</th><th>' + esc ( tf ( 'tc.to', '改成', 'Change to' ) ) + '<select class="pk_tc_hs" data-k="all" title="' + esc ( tf ( 'tc.all_tip', '全部改成同一個（逐字指定，優先於對應規則）', 'Set every row to the same tone (overrides the mapping)' ) ) + '"></select></th><th>' + esc ( tf ( 'tc.listen', '試聽', 'Listen' ) ) + '</th></tr></thead><tbody data-k="rows"></tbody></table></div>' +
+					'<div class="pk_tc_tb"><table><thead><tr><th>#</th><th>' + esc ( tf ( 'tc.from', '原聲調', 'Detected' ) ) + '</th><th class="pk_tc_cf">' + esc ( tf ( 'tc.conf', '信心', 'Confidence' ) ) + '</th><th>' + esc ( tf ( 'tc.to', '改成', 'Change to' ) ) + '<select class="pk_tc_hs" data-k="all" title="' + esc ( tf ( 'tc.all_tip', '全部改成同一個（逐字指定，優先於對應規則）', 'Set every row to the same tone (overrides the mapping)' ) ) + '"></select></th><th>' + esc ( tf ( 'tc.listen', '試聽', 'Listen' ) ) + '</th></tr></thead><tbody data-k="rows"></tbody></table></div>' +
 				'</div>' +
-				'</div><div class="pk_tc_ft">' +
+				'</div><div class="pk_tc_ft" data-k="ft">' +
 				'<div class="pk_tc_bar"><button class="pk_tc_b" data-k="orig"><span class="pk_tc_ic">&#9654;</span> ' + esc ( tf ( 'tc.orig', '原音', 'Original' ) ) + '</button>' +
 					'<button class="pk_tc_b" data-k="prev"><span class="pk_tc_ic">&#9654;</span> ' + esc ( tf ( 'tc.preview_s', '轉換後', 'Result' ) ) + '</button>' +
-					'<button type="button" class="pk_tc_b" data-k="lrn"></button>' +
-					'<button type="button" class="pk_tc_b" data-k="adv" aria-expanded="false" title="' + esc ( tf ( 'tc.adv_tip', '音高幅度、字高（多數情況維持預設即可）', 'Pitch range and height (the defaults are fine for most cases)' ) ) + '"></button>' +
+										'<button type="button" class="pk_tc_b" data-k="remall" title="' + esc ( tf ( 'tc.lrn_saveall_tip', '把目前列表的原聲調全部記起來（請先確認都正確）', 'Remember every row of the current list (make sure they are all correct)' ) ) + '">\u2605 ' + esc ( tf ( 'tc.lrn_saveall3', '記住全部', 'Remember all' ) ) + '</button>' +
+						'<button type="button" class="pk_tc_b" data-k="adv" aria-expanded="false" title="' + esc ( tf ( 'tc.adv_tip2', '音高幅度、基準、字高（多數情況維持預設即可）', 'Pitch range, register and height (the defaults are fine for most cases)' ) ) + '"></button>' +
 					'<span class="pk_tc_st" data-k="status"></span>' +
 					'<button class="pk_tc_b pri" data-k="apply">' + esc ( tf ( 'tc.apply', '套用', 'Apply' ) ) + '</button></div>' +
 					'<div class="pk_tc_advp" data-k="advp">' +
+							'<div class="pk_tc_bar pk_tc_rgi" title="' + esc ( tf ( 'tc.rg_hint', '把 Hz 換算成五度（1～5）時的高低標準；學習時的試聽也依此合成。', 'The pitch register used to convert Hz to Chao degrees (1-5); learning previews are synthesized with it too.' ) ) + '"><span class="pk_tc_f"><span>' + esc ( tf ( 'tc.reg', '基準', 'Register' ) ) + '</span><span data-k="reginfo"></span><span class="pk_tc_rgs" data-k="rgsrc"></span></span></div>' +
 						'<div class="pk_tc_bar"><span class="pk_tc_f pk_tc_fr"><span>' + esc ( tf ( 'tc.range', '音高幅度', 'Pitch range' ) ) + '</span><input type="range" data-k="range" min="0.5" max="1.6" step="0.05" value="1"><span data-k="rangev">1.00</span><span>' + esc ( tf ( 'tc.oct', '八度', 'oct' ) ) + '</span></span></div>' +
 						'<div class="pk_tc_bar"><span class="pk_tc_f pk_tc_fr" title="' + esc ( tf ( 'tc.nat_tip', '0＝純數學曲線（平、像機器）；越高越保留原音的自然抖動與起伏，聽起來越像真人。', '0 = pure mathematical contour (flat, robotic); higher keeps more of the natural micro-variation of the original voice.' ) ) + '"><span>' + esc ( tf ( 'tc.nat', '自然度', 'Naturalness' ) ) + '</span><input type="range" data-k="natural" min="0" max="1" step="0.05" value="0.7"><span data-k="naturalv">0.70</span></span></div>' +
 						'<div class="pk_tc_bar"><span class="pk_tc_f" title="' + esc ( tf ( 'tc.tsrc_tip', '自然範本：目標聲調有「記住」的字時，用那個字的真實曲線當目標（最像真人）；沒有就用標準調值。', 'Natural template: when the target tone has remembered syllables, use a real recorded contour as the target; otherwise use the standard contour.' ) ) + '"><span>' + esc ( tf ( 'tc.tsrc', '目標曲線', 'Target contour' ) ) + '</span><select data-k="tsrc"><option value="tpl">' + esc ( tf ( 'tc.tsrc_tpl', '自然範本（用記住的字）', 'Natural template' ) ) + '</option><option value="std">' + esc ( tf ( 'tc.tsrc_std', '標準調值', 'Standard' ) ) + '</option></select></span></div>' +
@@ -1011,10 +1079,8 @@
 							'<button type="button" class="pk_tc_b" data-k="advrst">' + esc ( tf ( 'tc.adv_reset', '還原預設', 'Reset' ) ) + '</button></div></div>' +
 				'</div>' +
 				'<div class="pk_tc_mpop" data-k="mappop"><div class="pk_tc_map" data-k="mapbar"></div></div>' +
-				'<div class="pk_tc_pop" data-k="pop"><div class="pk_tc_pi"><div class="pk_tc_ph"><span>' + esc ( tf ( 'tc.help', '說明', 'Help' ) ) + '</span><button class="pk_tc_x" data-k="popx" aria-label="Close">&#10005;</button></div>' +
-					'<div class="pk_tc_pb"><div class="pk_tc_nfo" data-k="lrnbox"></div><div class="pk_tc_regw" data-k="regw"></div><div class="pk_tc_warn" data-k="warn"></div><div class="pk_tc_nfo" data-k="reginfo"></div><div class="pk_tc_note" data-k="sandhi"></div>' +
-					'<div class="pk_tc_note">' + esc ( tf ( 'tc.keys', '空白鍵＝試聽　Ctrl/⌘＋Enter＝套用　Esc＝關閉', 'Space = preview · Ctrl/⌘+Enter = apply · Esc = close' ) ) + '</div></div></div></div>' +
-				'<div class="pk_tc_sp" data-k="sp" title="' + esc ( tf ( 'tc.dk_sp', '拖曳調整寬度，雙擊還原', 'Drag to resize, double-click to reset' ) ) + '"></div>' +
+				'<div class="pk_tc_lv" data-k="lv" role="tabpanel"><div class="pk_tc_nfo" data-k="lrnbox"></div></div>' +
+					'<div class="pk_tc_sp" data-k="sp" title="' + esc ( tf ( 'tc.dk_sp', '拖曳調整寬度，雙擊還原', 'Drag to resize, double-click to reset' ) ) + '"></div>' +
 			'</div>';
 		d.body.appendChild ( back );
 		var el = {};
@@ -1030,6 +1096,12 @@
 			var o = s.options[ s.selectedIndex >= 0 ? s.selectedIndex : 0 ], cs = w.getComputedStyle ( s );
 			mctx.font = cs.fontStyle + ' ' + cs.fontWeight + ' ' + cs.fontSize + ' ' + cs.fontFamily;
 			s.style.width = ( Math.ceil ( mctx.measureText ( o.textContent ).width ) + 28 ) + 'px';
+		}
+
+		/* [新增] 「改成」欄的選單：寬度＝目前選中文字的寬度（和「原聲調」一樣窄） */
+		function fitTos () {
+			if (!el.rows) return ;
+			[].forEach.call ( el.rows.querySelectorAll ( 'select[data-r=to]' ), fitSel );
 		}
 
 		/* ---------- 選項 ---------- */
@@ -1075,9 +1147,6 @@
 			if (nar) [].forEach.call ( el.kind.options, function ( o ) { o.textContent = o.getAttribute ( 'data-s' ); } );
 			el.kind.value = srcKind;
 			fitSel ( el.kind );
-			el.sandhi.textContent = srcKind === 'citation'
-				? tf ( 'tc.kind_cit_note', '單音本調：只比對基本聲調。變調規則之後才提供，目前不會自動變調。', 'Citation tones: only base tones are matched. Sandhi rules are not available yet, so nothing is changed automatically.' )
-				: tf ( 'tc.kind_nat_note', '語流變調：音檔已是自然變調後的說話，請依實際聽到的調值選「原聲調」，不套用變調規則。', 'Natural speech: the recording already contains sandhi. Pick the tone you actually hear; no sandhi rules are applied.' );
 		}
 		fillAccents ();
 		el.range.value = range; el.rangev.textContent = range.toFixed ( 2 );
@@ -1230,19 +1299,35 @@
 		}
 		el.mapbtn.onclick = function () { mapShow ( el.mappop.style.display !== 'block' ); };
 
-		/* 說明鈕：有警告時變橘色並加 ⚠；點擊開啟說明視窗 */
-		function refreshInfo () {
-			var has = !!( el.regw.textContent || el.warn.textContent );
-			el.info.className = 'pk_tc_b pk_tc_i' + ( has ? ' w' : '' );
-			el.info.textContent = has ? '⚠' : 'ⓘ';
-			el.info.setAttribute ( 'aria-label', tf ( 'tc.help', '說明', 'Help' ) );
-			el.info.title = tf ( 'tc.help', '說明', 'Help' );
+		/* [v10] 頁籤：'c' 轉換（原本的整個畫面）／'l' 學習（原本蓋在上面的浮層）。
+		 * 浮動視窗切到「學習」時，高度鎖成「轉換」頁當下的高度，兩頁來回切視窗不會忽大忽小；停靠時由 flex 填滿。 */
+		var tab = 'c', lvH = 0;
+		function lvFit () { el.lv.style.height = tab === 'l' && applied === 'f' && lvH ? lvH + 'px' : ''; }
+		function setTab ( t, focus ) {
+			t = t === 'l' ? 'l' : 'c';
+			if (t === tab) { focus && ( t === 'l' ? el.tabl : el.tabc ).focus (); return ; }
+			if (t === 'l') {
+				var r1 = el.bd.getBoundingClientRect (), r2 = el.ft.getBoundingClientRect ();
+				lvH = Math.max ( 260, Math.round ( r2.bottom - r1.top ) );
+				stopPlay (); mapShow ( false ); advShow ( false ); hideChip ();
+			}
+			else lrnStop ();
+			closeConfirm ();
+			tab = t;
+			try { w.localStorage.setItem ( TAB_KEY, t ); } catch (e) {}
+			pk.classList.toggle ( 'pk_tc_tl', t === 'l' );
+			[ [ el.tabc, 'c' ], [ el.tabl, 'l' ] ].forEach ( function ( p ) {
+				var on = p[ 1 ] === t;
+				p[ 0 ].classList.toggle ( 'on', on );
+				p[ 0 ].setAttribute ( 'aria-selected', on ? 'true' : 'false' );
+				p[ 0 ].tabIndex = on ? 0 : -1;
+			} );
+			lvFit ();
+			if (t === 'l') renderLearn (); else soonDraw ();      /* 畫布在隱藏時量不到寬度，切回來要重畫 */
+			focus && ( t === 'l' ? el.tabl : el.tabc ).focus ();
 		}
-		function popShow ( on ) { el.pop.style.display = on ? 'flex' : 'none'; }
-		el.info.onclick = function () { popShow ( el.pop.style.display !== 'flex' ); };
-		el.popx.onclick = function () { popShow ( false ); };
-		el.pop.addEventListener ( 'mousedown', function ( e ) { if (e.target === el.pop) popShow ( false ); } );
-		refreshInfo ();
+		el.tabc.onclick = function () { setTab ( 'c' ); };
+		el.tabl.onclick = function () { setTab ( 'l' ); };
 		function status ( s ) { el.status.textContent = s || ''; }
 		/* 播放中的按鈕：反白（強調色底）＋ ▶ 變 ■，再按一次＝停止；放完自動還原 */
 		function markBtn ( b, on ) {
@@ -1293,6 +1378,7 @@
 			plan = det.items.map ( function ( r, k ) {
 				var p = { from: r.id, to: null, conf: r.conf, level: r.level, alts: r.alts, margin: r.margin, learned: !!r.learned };
 				if (old[ k ] && old[ k ].manual && old.length === det.items.length && toneKnown ( old[ k ].from )) { p.from = old[ k ].from; p.manual = true; }
+				if (old[ k ] && old[ k ].remembered && old.length === det.items.length) p.remembered = true;
 				return p;
 			});
 			/* 一整句（可信的自動音域）→ 記下，之後只選一個字時可以「沿用上次音域」 */
@@ -1343,8 +1429,9 @@
 		function buildRows () {
 			var h = '';
 			syls.forEach ( function ( s, k ) {
-				h += '<tr><td>' + ( k + 1 ) + '</td><td class="pk_tc_tm">' + s.a.toFixed ( 2 ) + ' – ' + s.b.toFixed ( 2 ) + '</td>' +
-					'<td><div class="pk_tc_cell"><select data-r="from" data-i="' + k + '">' + toneOpts ( false, false, true, true ) + '</select><input type="text" data-r="fromc" data-i="' + k + '" placeholder="51" style="display:none"></div></td>' +
+				h += '<tr><td>' + ( k + 1 ) + '</td>' +
+					'<td><div class="pk_tc_cell"><select data-r="from" data-i="' + k + '">' + toneOpts ( false, false, true, true ) + '</select><input type="text" data-r="fromc" data-i="' + k + '" placeholder="51" style="display:none">' +
+						'<button type="button" class="pk_tc_p pk_tc_rm" data-r="ok" data-i="' + k + '"></button></div></td>' +
 					'<td class="pk_tc_cf" data-r="conf" data-i="' + k + '"></td>' +
 					/* 「改成」：第一個選項「依對應」＝照頁籤二的規則（預設）；選別的＝只改這一列，優先於規則 */
 					'<td class="pk_tc_tc"><div class="pk_tc_cell"><select data-r="to" data-i="' + k + '"><option value="@">' + esc ( AUTO_MAP ? tf ( 'tc.by_map', '依對應', 'By mapping' ) : tf ( 'tc.keep', '不變', 'Keep' ) ) + '</option>' + toneOpts ( AUTO_MAP, true, true ) + '</select><input type="text" data-r="toc" data-i="' + k + '" placeholder="51" style="display:none">' +
@@ -1356,6 +1443,7 @@
 			el.rows.innerHTML = h;
 			[].forEach.call ( el.rows.querySelectorAll ( 'select[data-r=from]' ), function ( sel ) { sel.value = plan[ +sel.getAttribute ( 'data-i' ) ].from; } );
 			fillRef (); syncRows ();
+			syncRem ();
 			applyNar ();
 		}
 		function rowSel ( kind, k ) { return el.rows.querySelector ( '[data-r=' + kind + '][data-i="' + k + '"]' ); }
@@ -1383,7 +1471,19 @@
 		function fromIds () { return plan.map ( function ( p, k ) { var fs = rowSel ( 'from', k ); return fs && fs.value !== 'custom' ? fs.value : null; } ); }
 		var chgFlags = [], nChg = 0;
 		/* 沒有任何字要改、或正在轉換時，「試聽轉換後」「套用」不可按；快照過期時只停用「套用」 */
+		/* [v10] 每列的「記住」★：已記住＝實心強調色；按下＝確認這一列正確並記住 */
+		function syncRem () {
+			var tr = tf ( 'tc.lrn_ok', '記住這個字的聲調（確認正確）', 'Remember this syllable (confirm it is correct)' ), done = tf ( 'tc.lrn_saved', '已記住這個字的聲調', 'Remembered' );
+			[].forEach.call ( el.rows.querySelectorAll ( 'button[data-r=ok]' ), function ( bt ) {
+				var p = plan[ +bt.getAttribute ( 'data-i' ) ], on = !!( p && p.remembered );
+				bt.textContent = on ? '\u2605' : '\u2606';
+				bt.classList.toggle ( 'on', on );
+				bt.title = on ? done : tr; bt.setAttribute ( 'aria-label', bt.title );
+			} );
+			if (el.remall) el.remall.disabled = !plan.length || !!busy;
+		}
 		function syncBtns () {
+			syncRem ();
 			el.orig.disabled = !src;
 			el.prev.disabled = !!busy || !( nChg > 0 );
 			el.apply.disabled = !!busy || !( nChg > 0 ) || stale;
@@ -1435,6 +1535,7 @@
 					}
 				}
 			});
+			fitTos ();
 		}
 		function updateCounts () {
 			if (!el.mapbar) return ;
@@ -1450,6 +1551,7 @@
 				nChg = m; chgFlags = pl.map ( function ( x ) { return !!x.to; } );
 				updateAuto ();
 				[].forEach.call ( el.rows.children, function ( tr, k ) { tr.className = rowCls ( k ); } );
+				fitTos ();
 			}
 			else { nChg = 0; chgFlags = []; }
 			syncBtns ();
@@ -1481,20 +1583,14 @@
 				if (!tip) tip = tf ( 'tc.tip_poor', '曲線與任何聲調都不太像', 'The contour does not match any tone well' );
 			}
 			if (p.learned) tip += ( tip ? '\n' : '' ) + tf ( 'tc.lrn_used', '★ 參考了你標過的字', '★ Uses syllables you labelled' );
-			return '<span class="pk_tc_c_' + p.level + '"' + ( tip ? ' title="' + esc ( tip ) + '"' : '' ) + '>' + mark + ' ' + pc + '%' + ( p.learned ? ' ★' : '' ) + '</span>' +
-				( kk >= 0 ? ' <button type="button" class="pk_tc_p" data-r="ok" data-i="' + kk + '" title="' + esc ( tf ( 'tc.lrn_ok', '確認正確，並記住這個字', 'Confirm as correct and remember' ) ) + '" aria-label="' + esc ( tf ( 'tc.lrn_ok', '確認正確，並記住這個字', 'Confirm as correct and remember' ) ) + '">&#10003;</button>' : '' );
+			return '<span class="pk_tc_c_' + p.level + '"' + ( tip ? ' title="' + esc ( tip ) + '"' : '' ) + '>' + mark + ' ' + pc + '%' + ( p.learned ? ' ★' : '' ) + '</span>' ;
 		}
 		function hzOfDeg ( deg ) { return Math.pow ( 2, ( scaleNow.center + ( deg - 3 ) * scaleNow.step ) / 12 ); }
 		function updateReg () {
 			if (!scaleNow) return ;
 			var nm = SRC_NAMES[ scaleNow.source ] || [ scaleNow.source, scaleNow.source ], en = uiLang === 'en';
-			el.reginfo.textContent = tf ( 'tc.reg', '基準', 'Register' ) + '：1 ≈ ' + Math.round ( hzOfDeg ( 1 ) ) + ' ・ 3 ≈ ' + Math.round ( hzOfDeg ( 3 ) ) + ' ・ 5 ≈ ' + Math.round ( hzOfDeg ( 5 ) ) + ' Hz';
-			el.reginfo.title = tf ( 'tc.deg', '度', 'deg' ) + '：' + ( en ? nm[ 1 ] : nm[ 0 ] );
-			var low = plan.filter ( function ( p ) { return !p.manual && p.level !== 'high'; } ).length, msg = [];
-			if (!scaleNow.reliable) msg.push ( tf ( 'tc.w_noreg', '⚠ 音域資料不足：請在「基準」改選「上次音域」、「某字校準」或「手動」。', '⚠ Not enough pitch range: set Register to Last register, Calibrate or Manual.' ) );
-			if (low) msg.push ( low + ' ' + tf ( 'tc.w_low', '個字信心偏低，請確認「原聲調」。', 'low-confidence syllable(s): check the original tone.' ) );
-			el.regw.textContent = msg.join ( ' ' );
-			refreshInfo ();
+			el.reginfo.textContent = '1≈' + Math.round ( hzOfDeg ( 1 ) ) + ' ・ 3≈' + Math.round ( hzOfDeg ( 3 ) ) + ' ・ 5≈' + Math.round ( hzOfDeg ( 5 ) ) + ' Hz';
+			el.rgsrc.textContent = tf ( 'tc.rg_src', '來源', 'Source' ) + '：' + ( en ? nm[ 1 ] : nm[ 0 ] );
 		}
 		/* 偵測結果更新到列表（手動改過的列不動）。「改成」是「依對應」的列會自動跟著新的原聲調走；逐字指定的列保持不變 */
 		function syncRows () {
@@ -1637,6 +1733,7 @@
 		/* 頁尾「音高設定」：音高幅度、字高放進彈出面板；不是預設值時按鈕反白並顯示目前設定 */
 		function advShow ( on ) {
 			if (on && el.mappop.style.display === 'block') mapShow ( false );
+			if (on && !el.reginfo.textContent) { el.reginfo.textContent = tf ( 'tc.rg_none', '讀取音訊後才會有基準', 'Available after audio is read' ); el.rgsrc.textContent = ''; }
 			el.advp.style.display = on ? 'block' : 'none';
 			el.adv.setAttribute ( 'aria-expanded', on ? 'true' : 'false' );
 			syncAdv ();
@@ -1690,7 +1787,6 @@
 		}
 		function draw () {
 			if (closed) return ;
-			updateWarn ();
 			var P = pal (), r = Math.min ( w.devicePixelRatio || 1, 2 ), W = cv.clientWidth, H = cv.clientHeight;
 			if (cv.width !== Math.round ( W * r ) || cv.height !== Math.round ( H * r )) { cv.width = Math.round ( W * r ); cv.height = Math.round ( H * r ); }
 			ctx.setTransform ( r, 0, 0, r, 0, 0 );
@@ -1714,7 +1810,7 @@
 			var lastY = -99;
 			[ 500, 400, 300, 250, 200, 150, 120, 100, 80 ].forEach ( function ( h ) {
 				var yy = yOf ( h );
-				if (h > lo * 1.05 && h < hi / 1.05 && yy > T + 12 && Math.abs ( yy - lastY ) >= 12) { ctx.fillText ( h, L - 4, yy ); lastY = yy; }
+				if (h > lo * 1.05 && h < hi / 1.05 && yy > T + 28 && Math.abs ( yy - lastY ) >= 12) { ctx.fillText ( h, L - 4, yy ); lastY = yy; }
 			});
 			ctx.globalAlpha = 1;
 			syls.forEach ( function ( s, j ) {
@@ -1749,7 +1845,7 @@
 					ctx.beginPath (); ctx.moveTo ( gx, T ); ctx.lineTo ( gx, B ); ctx.stroke (); ctx.restore ();
 				}
 			}
-			ctx.font = '9px system-ui,sans-serif'; ctx.globalAlpha = 0.7; ctx.fillStyle = P.txt; ctx.textAlign = 'left'; ctx.textBaseline = 'top'; ctx.fillText ( 'Hz', 4, T ); ctx.globalAlpha = 1;
+			ctx.font = '9px system-ui,sans-serif'; ctx.globalAlpha = 0.7; ctx.fillStyle = P.txt; ctx.textAlign = 'left'; ctx.textBaseline = 'top'; ctx.fillText ( 'Hz', 4, B + 4 ); ctx.globalAlpha = 1;
 		}
 		/* 空狀態：圖上用文字說明下一步（過長的字串逐字折行） */
 		function wrapLines ( txt, maxW ) {
@@ -1770,21 +1866,6 @@
 			lines.forEach ( function ( l, k ) { ctx.fillStyle = l[ 1 ]; ctx.fillText ( l[ 0 ], W / 2, y + k * lh ); });
 		}
 		function soonDraw () { if (drawRaf || closed) return ; drawRaf = w.requestAnimationFrame ( function () { drawRaf = 0; draw (); } ); }
-		/* 目標含入聲（短調）：音長不會跟著改 */
-		function updateWarn () {
-			var short = false;
-			[].forEach.call ( el.rows.querySelectorAll ( 'select[data-r=to]' ), function ( s ) { if (TS.isShort ( s.value )) short = true; } );
-			/* 「依對應」的列，目標來自頁籤二 */
-			[].forEach.call ( el.mapbar.querySelectorAll ( 'select[data-m]' ), function ( s ) { if (s.value && TS.isShort ( s.value )) short = true; } );
-			var msg = short ? tf ( 'tc.warn_short', '⚠ 目標含入聲：音長不變，可能不自然。', '⚠ Short-tone target: duration is unchanged.' ) : '';
-			/* [階段 4] 一個字平均降（或升）接近一個八度時，重合成後的音高可能被聽成原來的高度（八度混淆）：提醒並建議縮小「音高幅度」 */
-			var big = 0;
-			try { readPlan ().forEach ( function ( p ) { if (p.to) { var a = chaoOf ( p.from ), b = chaoOf ( p.to ); if (a && b) big = Math.max ( big, Math.abs ( chaoMean ( b ) - chaoMean ( a ) ) * range * 3 ); } } ); } catch (e) {}
-			if (big >= 10) msg += ( msg ? ' ' : '' ) + tf ( 'tc.warn_big', '⚠ 有字音高改變約 ' + Math.round ( big ) + ' 半音，可能聽成原高度：請試聽，或調小「音高幅度」。', '⚠ A syllable shifts ~' + Math.round ( big ) + ' semitones; it may sound at the original height. Listen, or reduce Pitch range.' );
-			el.warn.textContent = msg;
-			refreshInfo ();
-		}
-
 		/* ---------- 合成／試聽／套用 ---------- */
 		var fmtMs = function ( ms ) { return ms < 1000 ? Math.round ( ms ) + ' ms' : ( ms / 1000 ).toFixed ( 1 ) + ' s'; };
 		/* 整段：只重新合成「有被改動」的那一段（第一個到最後一個被改的字，前後加緩衝），其餘取樣原封不動 */
@@ -1879,7 +1960,8 @@
 		function syncReload () {
 			var hot = !src || stale || selDiffers ();
 			el.reload.className = 'pk_tc_b pk_tc_rl' + ( hot ? ' hot' : '' );
-			el.reload.innerHTML = '&#8635;<span> ' + esc ( src ? tf ( 'tc.reload', '重新讀取', 'Reload' ) : tf ( 'tc.read', '讀取選取範圍', 'Read selection' ) ) + '</span>';
+			el.reload.innerHTML = '&#8635;<span> ' + esc ( src ? tf ( 'tc.reload2', '更新', 'Refresh' ) : tf ( 'tc.read', '讀取選取範圍', 'Read selection' ) ) + '</span>';
+			el.reload.setAttribute ( 'aria-label', src ? tf ( 'tc.reload2', '更新', 'Refresh' ) : tf ( 'tc.read', '讀取選取範圍', 'Read selection' ) );
 			el.reload.title = tf ( 'tc.reload_tip', '用主畫面目前的選取範圍重新分析', 'Re-analyse the current selection of the main view' );
 		}
 		function updateNote () {
@@ -1964,12 +2046,14 @@
 				return m && m.isOpen && m.isOpen () ? m.side () : 'f';
 			} catch (e) { return 'f'; }
 		}
+		/* [修改] 另外避開「時間與音高」面板佔用的那一側（body.pk_tpd_l / pk_tpd_r） */
+		function tpSide () { var b = d.body.classList; return b.contains ( 'pk_tpd_l' ) ? 'l' : b.contains ( 'pk_tpd_r' ) ? 'r' : 'f'; }
 		function resolveSide () {
 			if (dMode === 'f' || !canDock ()) return 'f';
-			var ms = mrkSide ();
-			if (ms !== dMode) return dMode;
+			var ms = mrkSide (), tp = tpSide ();
+			if (ms !== dMode && tp !== dMode) return dMode;
 			var other = dMode === 'l' ? 'r' : 'l';
-			return ms !== other ? other : 'f';
+			return ms !== other && tp !== other ? other : 'f';
 		}
 		function lock ( on ) {
 			var ih = app.ui && app.ui.InteractionHandler;
@@ -2001,7 +2085,8 @@
 				lock ( true );
 			}
 			else { pk.style.left = pk.style.top = ''; layoutDock ( true ); lock ( false ); }
-			[].forEach.call ( back.querySelectorAll ( '.pk_tc_dkb' ), function ( bt ) { bt.classList.toggle ( 'on', bt.getAttribute ( 'data-d' ) === m ); } );
+			syncDk ( m );
+			lvFit ();
 			if (prev !== m) { fireResize (); soonDraw (); }
 		}
 		function setMode ( m ) {
@@ -2062,10 +2147,15 @@
 			el.hd.addEventListener ( 'pointerup', up );
 			el.hd.addEventListener ( 'pointercancel', up );
 		});
-		back.querySelector ( '.pk_tc_dks' ).addEventListener ( 'click', function ( e ) {
-			var bt = e.target.closest && e.target.closest ( '.pk_tc_dkb' );
-			if (bt) setMode ( bt.getAttribute ( 'data-d' ) );
-		});
+		/* [v10] 三個停靠鈕合成一個：圖示＝目前位置，點一下依序切換 浮動 → 右側 → 左側 → 浮動 */
+		var DK_NEXT = { f: 'r', r: 'l', l: 'f' };
+		function syncDk ( m ) {
+			var nx = DK_NEXT[ m ] || 'f', nm = { f: tf ( 'tc.dk_now_f', '浮動', 'floating' ), l: tf ( 'tc.dk_now_l', '停靠左側', 'docked left' ), r: tf ( 'tc.dk_now_r', '停靠右側', 'docked right' ) };
+			var tip = tf ( 'tc.dk_cur', '版面：', 'Layout: ' ) + nm[ m ] + tf ( 'tc.dk_next', '（點一下改成', ' (click for ' ) + nm[ nx ] + tf ( 'tc.dk_end', '）', ')' );
+			el.dk.innerHTML = '<svg width="16" height="12" viewBox="0 0 16 12" aria-hidden="true"><rect x=".5" y=".5" width="15" height="11" rx="1.5" fill="none" stroke="currentColor"/>' + DK_SVG[ m ] + '</svg>';
+			el.dk.title = tip; el.dk.setAttribute ( 'aria-label', tip );
+		}
+		el.dk.onclick = function () { setMode ( DK_NEXT[ applied ] || 'f' ); };
 		/* 側邊分隔條：拖曳調整寬度，雙擊還原 */
 		el.sp.addEventListener ( 'pointerdown', function ( e ) {
 			if (e.button !== undefined && e.button !== 0) return ;
@@ -2114,7 +2204,7 @@
 
 		function close () {
 			if (closed) return ;
-			closed = true; stopPlay (); sylJob && sylJob.cancel (); bigJob && bigJob.cancel ();
+			closed = true; closeConfirm (); stopPlay (); sylJob && sylJob.cancel (); bigJob && bigJob.cancel ();
 			var wasDocked = applied !== 'f';
 			w.clearInterval ( tmr ); ro && ro.disconnect (); mo && mo.disconnect ();
 			w.removeEventListener ( 'keydown', onKey, true ); w.removeEventListener ( 'resize', sized );
@@ -2131,13 +2221,19 @@
 		function onKey ( e ) {
 			/* 停靠時，焦點不在面板內的按鍵一律交給主畫面（空白鍵＝播放、方向鍵…） */
 			if (applied !== 'f' && !inside ( e )) return ;
-			if (e.key === 'Escape' && el.pop.style.display === 'flex') { e.preventDefault (); e.stopPropagation (); popShow ( false ); return ; }
+			if (cfm) { if (e.key === 'Escape') { e.preventDefault (); closeConfirm (); } e.stopPropagation (); return ; }        /* 確認視窗開著：Esc＝取消，其餘照一般按鈕行為 */
+			if (e.key === 'Escape' && tab === 'l') { e.preventDefault (); e.stopPropagation (); setTab ( 'c', true ); return ; }        /* 學習頁籤按 Esc ＝ 回到轉換 */
+			if (e.target && e.target.getAttribute && /^(tabc|tabl)$/.test ( e.target.getAttribute ( 'data-k' ) || '' ) && /^(ArrowLeft|ArrowRight|Home|End)$/.test ( e.key )) {
+				e.preventDefault (); e.stopPropagation ();
+				setTab ( e.key === 'Home' || e.key === 'ArrowLeft' ? 'c' : 'l', true );
+				return ;
+			}
 			if (e.key === 'Escape' && el.mappop.style.display === 'block') { e.preventDefault (); e.stopPropagation (); mapShow ( false ); return ; }
 			if (e.key === 'Escape' && ( chipT >= 0 || el.advp.style.display === 'block' )) { e.preventDefault (); e.stopPropagation (); hideChip (); advShow ( false ); return ; }        /* [新增] Esc 先收起浮動工具／音高設定 */
 			if (e.target && /^(INPUT|SELECT)$/.test ( e.target.tagName ) && e.key !== 'Escape' && !( e.key === 'Enter' && ( e.ctrlKey || e.metaKey ) )) { e.stopPropagation (); return ; }
 			if (e.key === 'Escape') { e.preventDefault (); close (); }
-			else if (e.key === ' ' && !( e.target && e.target.tagName === 'BUTTON' ) && el.pop.style.display !== 'flex') { e.preventDefault (); el.prev.click (); }
-			else if (e.key === 'Enter' && ( e.ctrlKey || e.metaKey ) && el.pop.style.display !== 'flex') { e.preventDefault (); el.apply.click (); }
+			else if (e.key === ' ' && !( e.target && e.target.tagName === 'BUTTON' ) && tab !== 'l') { e.preventDefault (); el.prev.click (); }
+			else if (e.key === 'Enter' && ( e.ctrlKey || e.metaKey ) && tab !== 'l') { e.preventDefault (); el.apply.click (); }
 			e.stopPropagation ();
 		}
 		w.addEventListener ( 'keydown', onKey, true );
@@ -2154,35 +2250,148 @@
 			if (ok && plan[ k ]) plan[ k ].remembered = true;
 			return ok;
 		}
+		/* 總覽用的精簡名稱：閩南語「第1聲 陰平」→「1」；客語「陰平」、華語「一聲」維持原樣 */
+		function toneShortName ( id ) {
+			var t = TS.find ( id ), nm = t ? toneLabel ( t ) : id, m = /^(?:第\s*(\d+)\s*聲|Tone\s*(\d+))/i.exec ( nm );
+			return m ? ( m[ 1 ] || m[ 2 ] ) : nm;
+		}
 		function lrnToneName ( id ) { var t = TS.find ( id ); return t ? toneLabel ( t ) : id; }
+		var lvName = '';
 		function syncLearn () {
 			var n = Learn.count ( langId, accId );
-			el.lrn.textContent = '★ ' + n;
-			el.lrn.title = tf ( 'tc.lrn_tip', '已記住的人工標註（這個腔調）：', 'Remembered labels (this accent): ' ) + n;
-			el.lrn.className = 'pk_tc_b' + ( n ? ' on' : '' );
+			el.tabl.textContent = tf ( 'tc.tab_lrn', '學習', 'Learning' );
+			el.tabl.title = tf ( 'tc.lrn_tip', '已記住的人工標註（這個腔調）：', 'Remembered labels (this accent): ' ) + n;
+			var lo = el.lang.options[ el.lang.selectedIndex ];
+			lvName = lo ? lo.textContent : '';
 			renderLearn ();
 		}
-		function renderLearn () {
-			var by = Learn.byTone ( langId, accId ), n = Learn.count ( langId, accId ), h = '';
-			h += '<div><b>' + esc ( tf ( 'tc.lrn_title', '學習（記住你標過的聲調）', 'Learning (remember your labels)' ) ) + '</b></div>';
-			h += '<div>' + esc ( tf ( 'tc.lrn_info', '這個腔調已記住', 'Remembered for this accent:' ) ) + ' ' + n + ' ' + esc ( tf ( 'tc.chars', '字', 'syllables' ) ) +
-				'（' + esc ( tf ( 'tc.lrn_all', '全部', 'all' ) ) + ' ' + Learn.total () + '）</div>';
-			h += '<div>' + esc ( tf ( 'tc.lrn_tpl', '可當範本（有細緻曲線）', 'Usable as templates' ) ) + ' ' + Learn.tplCount ( langId, accId ) + ' / ' + n + '</div>';
-			var tl = Object.keys ( by );
-			if (tl.length) h += '<div>' + tl.map ( function ( id ) {
-				return esc ( lrnToneName ( id ) ) + ' ' + by[ id ] + ' <button type="button" class="pk_tc_p" data-l="rmt" data-t="' + esc ( id ) + '" title="' + esc ( tf ( 'tc.lrn_rmt', '刪除這個聲調的全部樣本', 'Delete all samples of this tone' ) ) + '">&#10005;</button>';
-			}).join ( ' ・ ' ) + '</div>';
-			h += '<div><label><input type="checkbox" data-l="on"' + ( Learn.enabled () ? ' checked' : '' ) + '> ' + esc ( tf ( 'tc.lrn_on', '辨識時參考已記住的字', 'Use remembered labels when detecting' ) ) + '</label></div>';
-			h += '<div class="pk_tc_bar">' +
-				'<button type="button" class="pk_tc_b" data-l="all">' + esc ( tf ( 'tc.lrn_saveall', '記住目前全部（確認都正確）', 'Remember all current rows' ) ) + '</button>' +
-				'<button type="button" class="pk_tc_b" data-l="undo">' + esc ( tf ( 'tc.lrn_undo', '刪除最近一筆', 'Delete last' ) ) + '</button>' +
-				'<button type="button" class="pk_tc_b" data-l="exp">' + esc ( tf ( 'tc.lrn_exp', '匯出', 'Export' ) ) + '</button>' +
-				'<button type="button" class="pk_tc_b" data-l="imp">' + esc ( tf ( 'tc.lrn_imp', '匯入', 'Import' ) ) + '</button>' +
-				'<button type="button" class="pk_tc_b" data-l="clr">' + esc ( tf ( 'tc.lrn_clr', '清除此腔調', 'Clear this accent' ) ) + '</button>' +
-				'<button type="button" class="pk_tc_b" data-l="clrall">' + esc ( tf ( 'tc.lrn_clrall', '清除全部', 'Clear all' ) ) + '</button></div>';
-			el.lrnbox.innerHTML = h;
+		var lrnFlt = '', lrnAC = null, lrnPlay = null;
+		/* 樣本的小曲線（有細緻曲線的畫實線；舊資料只有 5 點，畫淡色虛線） */
+		function spark ( it ) {
+			var c = it.c instanceof Array && it.c.length > 1 ? it.c : it.s, n = c.length, pts = [], i;
+			for (i = 0; i < n; ++i) pts.push ( ( 1 + i / ( n - 1 ) * 54 ).toFixed ( 1 ) + ',' + Math.max ( 1, Math.min ( 23, 12 - c[ i ] * 5 ) ).toFixed ( 1 ) );
+			return '<svg class="pk_tc_sk' + ( c === it.c ? '' : ' lo' ) + '" viewBox="0 0 56 24" width="48" height="22" aria-hidden="true"><line class="mid" x1="0" y1="12" x2="56" y2="12"/><polyline points="' + pts.join ( ' ' ) + '"/></svg>';
 		}
-		function afterLearn ( msg ) { syncLearn (); redetect (); if (msg) status ( msg ); }
+		/* ---------- 試聽已記住的字 ----------
+		 * 只存了音高曲線和音長（沒有存原音），所以用鋸齒波依「目前基準」合成同樣的音高走向，用來比對調型。 */
+		function degHz ( deg ) {
+			var hz; try { hz = hzOfDeg ( deg ); } catch (e) { hz = 160 * Math.pow ( 2, ( deg - 3 ) * 3 / 12 ); }
+			return Math.max ( 50, Math.min ( 900, hz || 160 ) );
+		}
+		function markLrn () {
+			[].forEach.call ( el.lrnbox.querySelectorAll ( '.pk_tc_lr' ), function ( r ) {
+				var on = !!lrnPlay && r.getAttribute ( 'data-id' ) === lrnPlay.k, b = r.querySelector ( '.pk_tc_lp' );
+				r.classList.toggle ( 'on', on );
+				if (b) b.textContent = on ? '■' : '▶';
+			} );
+		}
+		function lrnStop () {
+			if (!lrnPlay) return ;
+			var o = lrnPlay; lrnPlay = null; clearTimeout ( o.t );
+			try { o.g.gain.cancelScheduledValues ( 0 ); o.g.gain.value = 0; o.osc.stop (); } catch (e) {}
+			markLrn ();
+		}
+		function lrnSpeak ( it ) {
+			var AC = w.AudioContext || w.webkitAudioContext, was = lrnPlay && lrnPlay.k === it.k;
+			lrnStop ();
+			if (!AC || was || !it) return ;
+			try {
+				lrnAC = lrnAC || new AC ();
+				if (lrnAC.state === 'suspended') lrnAC.resume ();
+				var c = it.c instanceof Array && it.c.length > 1 ? it.c : it.s, n = c.length, m = it.m || 0, i;
+				var dur = Math.max ( 0.18, Math.min ( 1.5, it.d > 0 ? it.d : 0.35 ) ), t0 = lrnAC.currentTime + 0.03;
+				var osc = lrnAC.createOscillator (), flt = lrnAC.createBiquadFilter (), g = lrnAC.createGain ();
+				osc.type = 'sawtooth'; flt.type = 'lowpass'; flt.frequency.value = 1800;
+				osc.frequency.setValueAtTime ( degHz ( 3 + m + c[ 0 ] ), t0 );
+				for (i = 1; i < n; ++i) osc.frequency.linearRampToValueAtTime ( degHz ( 3 + m + c[ i ] ), t0 + dur * i / ( n - 1 ) );
+				g.gain.setValueAtTime ( 0, t0 ); g.gain.linearRampToValueAtTime ( 0.22, t0 + 0.03 );
+				g.gain.setValueAtTime ( 0.22, t0 + Math.max ( 0.03, dur - 0.05 ) ); g.gain.linearRampToValueAtTime ( 0, t0 + dur );
+				osc.connect ( flt ); flt.connect ( g ); g.connect ( lrnAC.destination );
+				osc.start ( t0 ); osc.stop ( t0 + dur + 0.05 );
+				lrnPlay = { k: it.k, osc: osc, g: g, t: setTimeout ( function () { if (lrnPlay && lrnPlay.osc === osc) { lrnPlay = null; markLrn (); } }, ( dur + 0.1 ) * 1000 ) };
+				markLrn ();
+			} catch (e) { lrnPlay = null; markLrn (); }
+		}
+		function renderLearn () {
+			var old = el.lrnbox.querySelector ( '.pk_tc_ll' ), top = old ? old.scrollTop : 0;
+			var by = Learn.byTone ( langId, accId ), n = Learn.count ( langId, accId ), tot = Learn.total (), tl = Object.keys ( by ), h = '';
+			if (lrnFlt && !by[ lrnFlt ]) lrnFlt = '';
+			var items = Learn.list ( langId, accId ).filter ( function ( it ) { return !lrnFlt || it.t === lrnFlt; } ), tones = TS.tones ( langId, accId );
+			function btn ( a, label, cls, off ) { return '<button type="button" class="pk_tc_b' + ( cls ? ' ' + cls : '' ) + '" data-l="' + a + '"' + ( off ? ' disabled' : '' ) + '>' + esc ( label ) + '</button>'; }
+			h += '<div class="pk_tc_lw">';
+			/* 1. 操作列：語言名稱 ＋ 匯出入 ＋「清空此語言」（同一列） */
+			h += '<div class="pk_tc_lb">' +
+				'<b class="pk_tc_lvn">' + esc ( lvName ) + '</b><span class="pk_tc_gap"></span>' +
+				btn ( 'exp', tf ( 'tc.lrn_exp', '匯出', 'Export' ), '', !tot ) + btn ( 'imp', tf ( 'tc.lrn_imp', '匯入', 'Import' ) ) +
+				btn ( 'clr', tf ( 'tc.lrn_clrlang', '清空此語言', 'Clear this language' ), 'dg', !n ) + '</div>';
+			/* 2. 聲調總覽：每個聲調各記了幾筆（點一下只看那個聲調，再點取消；0 筆的淡色） */
+			var ids = tones.map ( function ( t ) { return t.id; } );
+			tl.forEach ( function ( id ) { if (ids.indexOf ( id ) < 0) ids.push ( id ); } );
+			h += '<div class="pk_tc_ov" role="group" aria-label="' + esc ( tf ( 'tc.lrn_ov', '各聲調筆數', 'Count per tone' ) ) + '">' +
+				'<button type="button" class="pk_tc_oc' + ( lrnFlt ? '' : ' on' ) + '" data-l="flt" data-t="">' + esc ( tf ( 'tc.lrn_fall2', '全部', 'All' ) ) + ' <i>\u00D7' + n + '</i></button>' +
+				ids.map ( function ( id ) {
+					var c = by[ id ] || 0, t = TS.find ( id ), nm = toneShortName ( id ), full = t ? toneLabel ( t ) + ( t.chao ? ' ' + t.chao : '' ) : id;
+					return '<button type="button" class="pk_tc_oc' + ( c ? '' : ' z' ) + ( id === lrnFlt ? ' on' : '' ) + '" data-l="flt" data-t="' + esc ( id ) + '" title="' + esc ( full ) + '"' + ( c ? '' : ' disabled' ) + '>' + esc ( nm ) + ( c ? ' <i>\u00D7' + c + '</i>' : '' ) + '</button>';
+				} ).join ( '' ) + '</div>';
+			/* 3. 選項列：辨識時是否參考；篩選中才出現「刪除此聲調全部」 */
+			h += '<div class="pk_tc_lt"><label class="pk_tc_lk"><input type="checkbox" data-l="on"' + ( Learn.enabled () ? ' checked' : '' ) + '> ' + esc ( tf ( 'tc.lrn_on2', '辨識時參考已記住的字', 'Use remembered labels when detecting' ) ) + '</label><span class="pk_tc_gap"></span>' +
+				( lrnFlt ? btn ( 'rmt', tf ( 'tc.lrn_rmt_s2', '清除此聲調', 'Clear this tone' ), 'dg', 0 ).replace ( 'data-l="rmt"', 'data-l="rmt" data-t="' + esc ( lrnFlt ) + '"' ) : '' ) + '</div>';
+			h += '<div class="pk_tc_lsec">';
+			/* 3. 清單：點一列＝試聽；可直接改聲調、刪除。音長、時間只放在滑鼠提示 */
+			if (items.length) h += '<div class="pk_tc_ll">' + items.map ( function ( it ) {
+				var opts = tones.map ( function ( t ) { return '<option value="' + esc ( t.id ) + '"' + ( t.id === it.t ? ' selected' : '' ) + '>' + esc ( toneLabel ( t ) + ( t.chao ? ' ' + t.chao : '' ) ) + '</option>'; } ).join ( '' );
+				if (!tones.some ( function ( t ) { return t.id === it.t; } )) opts = '<option value="' + esc ( it.t ) + '" selected>' + esc ( lrnToneName ( it.t ) ) + '</option>' + opts;
+				var tip = tf ( 'tc.lrn_play', '點一下試聽（依目前基準合成的音高曲線）', 'Click to hear (synthesized from the stored pitch contour)' ) + ( it.d > 0 ? ' ・ ' + Math.round ( it.d * 1000 ) + ' ms' : '' ) + ( it.ts ? ' ・ ' + new Date ( it.ts ).toLocaleString () : '' ), id = esc ( it.k );
+				return '<div class="pk_tc_lr" data-id="' + id + '" title="' + esc ( tip ) + '"><button type="button" class="pk_tc_lp" aria-label="' + esc ( tf ( 'tc.lrn_play_s', '試聽', 'Listen' ) ) + '">&#9654;</button>' + spark ( it ) +
+					'<select data-l="tone" data-id="' + id + '" aria-label="' + esc ( tf ( 'tc.from', '原聲調', 'Detected' ) ) + '">' + opts + '</select><span class="pk_tc_gap"></span>' +
+					'<button type="button" class="pk_tc_lx" data-l="del" data-id="' + id + '" title="' + esc ( tf ( 'tc.lrn_del', '刪除這一筆', 'Delete this one' ) ) + '" aria-label="' + esc ( tf ( 'tc.lrn_del', '刪除這一筆', 'Delete this one' ) ) + '">&#10005;</button></div>';
+			} ).join ( '' ) + '</div>';
+			else h += '<div class="pk_tc_le">' + esc ( tf ( 'tc.lrn_empty', '還沒有記住的字。在列表改選「原聲調」或按 ✓ 就會記住。', 'Nothing remembered yet. Change a tone in the list or press ✓ to remember it.' ) ) + '</div>';
+			h += '</div></div>';
+			el.lrnbox.innerHTML = h;
+			var nl = el.lrnbox.querySelector ( '.pk_tc_ll' ); if (nl) nl.scrollTop = top;
+			markLrn ();
+		}
+		/* ---------- 自訂確認視窗（取代瀏覽器的 confirm；蓋在面板內，預設焦點在「取消」） ---------- */
+		var cfm = null;
+		function closeConfirm () { if (cfm) { cfm.el.parentNode && cfm.el.parentNode.removeChild ( cfm.el ); cfm = null; } }
+		function askConfirm ( title, msg, okText, fn ) {
+			closeConfirm ();
+			var o = d.createElement ( 'div' );
+			o.className = 'pk_tc_cfm'; o.setAttribute ( 'role', 'alertdialog' ); o.setAttribute ( 'aria-modal', 'true' );
+			o.innerHTML = '<div class="pk_tc_cfc"><div class="pk_tc_cft">' + esc ( title ) + '</div><div class="pk_tc_cfx">' + esc ( msg ) + '</div>' +
+				'<div class="pk_tc_cfb"><button type="button" class="pk_tc_b" data-q="no">' + esc ( tf ( 'tc.cancel', '取消', 'Cancel' ) ) + '</button><button type="button" class="pk_tc_b pri dgp" data-q="ok">' + esc ( okText ) + '</button></div></div>';
+			pk.appendChild ( o );
+			cfm = { el: o };
+			o.addEventListener ( 'mousedown', function ( e ) { if (e.target === o) closeConfirm (); } );
+			o.addEventListener ( 'click', function ( e ) {
+				var q = e.target.closest && e.target.closest ( '[data-q]' );
+				if (!q) return ;
+				var ok = q.getAttribute ( 'data-q' ) === 'ok';
+				closeConfirm ();
+				ok && fn ();
+			} );
+			var nb = o.querySelector ( '[data-q=no]' ); nb && nb.focus ();
+		}
+		/* 大量清除／刪除：kind＝'acc' 此腔調、'all' 全部、'tone' 某個聲調（附筆數與名稱，說明無法復原） */
+		function lrnAsk ( kind, toneId ) {
+			var n = Learn.count ( langId, accId ), tot = Learn.total (), name = lvName;
+			var undo = tf ( 'tc.cfm_undo', '此動作無法復原（可先按「匯出」備份）。', 'This cannot be undone (use Export to back up first).' );
+			if (kind === 'tone') {
+				var c = Learn.byTone ( langId, accId )[ toneId ] || 0;
+				askConfirm ( tf ( 'tc.cfm_tone_t2', '清除此聲調', 'Clear this tone' ), tf ( 'tc.cfm_tone2a', '要清除「', 'Clear all ' ) + toneShortName ( toneId ) + tf ( 'tc.cfm_tone2b', '」已記住的 ' + c + ' 個字嗎？', ' remembered syllable(s): ' + c + '?' ) + ' ' + undo, tf ( 'tc.cfm_clear', '清除', 'Clear' ), function () { Learn.removeTone ( langId, accId, toneId ); afterLearn (); } );
+			}
+			else if (kind === 'acc') askConfirm ( tf ( 'tc.cfm_lang_t', '清空此語言', 'Clear this language' ), tf ( 'tc.cfm_lang_a', '要清空「', 'Clear all ' ) + name + tf ( 'tc.cfm_lang_b', '」已記住的 ' + n + ' 個字嗎？', ' labels (' + n + ')?' ) + ' ' + undo, tf ( 'tc.cfm_clearlang', '清空', 'Clear' ), function () { Learn.clear ( langId, accId ); afterLearn (); } );
+			else askConfirm ( tf ( 'tc.cfm_all_t', '清除全部', 'Clear all' ), tf ( 'tc.cfm_all', '要清除所有語言、腔調已記住的 ' + tot + ' 個字嗎？', 'Clear ALL remembered labels (' + tot + ' in total)?' ) + ' ' + undo, tf ( 'tc.cfm_clear', '清除', 'Clear' ), function () { Learn.clear (); afterLearn (); } );
+		}
+		function afterLearn ( msg ) {
+			if (!Learn.count ( langId, accId )) plan.forEach ( function ( p ) { p.remembered = false; } );
+			syncLearn (); redetect (); syncRem (); if (msg) status ( msg );
+		}
+		el.remall.onclick = function () {
+			var c = 0; plan.forEach ( function ( p, k ) { if (learnRow ( k )) ++c; } );
+			afterLearn ( tf ( 'tc.lrn_done', '已記住', 'Remembered' ) + ' ' + c );
+		};
 		function confirmRow ( k ) {
 			if (!plan[ k ]) return ;
 			plan[ k ].manual = true;
@@ -2191,8 +2400,13 @@
 			updateCounts (); updateReg ();
 			afterLearn ( ok ? tf ( 'tc.lrn_done', '已記住', 'Remembered' ) : '' );
 		}
-		el.lrn.onclick = function () { renderLearn (); popShow ( true ); };
 		el.lrnbox.addEventListener ( 'click', function ( e ) {
+			var row = e.target && e.target.closest && e.target.closest ( '.pk_tc_lr' );
+			if (row && !e.target.closest ( 'select, [data-l="del"]' )) {
+				var key = row.getAttribute ( 'data-id' );
+				lrnSpeak ( Learn.list ( langId, accId ).filter ( function ( x ) { return x.k === key; } )[ 0 ] );
+				return ;
+			}
 			var b = e.target && e.target.closest && e.target.closest ( '[data-l]' );
 			if (!b) return ;
 			var a = b.getAttribute ( 'data-l' );
@@ -2201,10 +2415,10 @@
 				var c = 0; plan.forEach ( function ( p, k ) { if (learnRow ( k )) ++c; } );
 				afterLearn ( tf ( 'tc.lrn_done', '已記住', 'Remembered' ) + ' ' + c );
 			}
-			else if (a === 'undo') { Learn.undoLast ( langId, accId ); afterLearn (); }
-			else if (a === 'rmt') { Learn.removeTone ( langId, accId, b.getAttribute ( 'data-t' ) ); afterLearn (); }
-			else if (a === 'clr') { if (w.confirm ( tf ( 'tc.lrn_cfm', '確定清除這個腔調已記住的字？', 'Clear remembered labels of this accent?' ) )) { Learn.clear ( langId, accId ); afterLearn (); } }
-			else if (a === 'clrall') { if (w.confirm ( tf ( 'tc.lrn_cfm2', '確定清除所有語言、腔調已記住的字？', 'Clear ALL remembered labels?' ) )) { Learn.clear (); afterLearn (); } }
+			else if (a === 'flt') { lrnFlt = lrnFlt === b.getAttribute ( 'data-t' ) ? '' : b.getAttribute ( 'data-t' ); renderLearn (); }
+			else if (a === 'del') { Learn.removeKey ( b.getAttribute ( 'data-id' ) ); afterLearn (); }
+			else if (a === 'rmt') lrnAsk ( 'tone', b.getAttribute ( 'data-t' ) );
+			else if (a === 'clr') lrnAsk ( 'acc' );
 			else if (a === 'exp') {
 				try {
 					var blob = new w.Blob ([ Learn.exportJSON () ], { type: 'application/json' }), u = w.URL.createObjectURL ( blob ), an = d.createElement ( 'a' );
@@ -2228,7 +2442,9 @@
 			}
 		});
 		el.lrnbox.addEventListener ( 'change', function ( e ) {
-			var b = e.target; if (b && b.getAttribute && b.getAttribute ( 'data-l' ) === 'on') { Learn.setEnabled ( b.checked ); afterLearn (); }
+			var b = e.target, a = b && b.getAttribute && b.getAttribute ( 'data-l' );
+			if (a === 'on') { Learn.setEnabled ( b.checked ); afterLearn (); }
+			else if (a === 'tone') { Learn.setTone ( b.getAttribute ( 'data-id' ), b.value ); afterLearn (); }
 		});
 
 		function remember () { savePrefs ({ lang: langId, acc: accId, range: range, anchor: anchor, natural: natural, tsrc: tsrc, reg: regMode, manhz: manHz, saved: savedReg, extra: extraPrefs, kind: srcKind }); }
@@ -2373,6 +2589,7 @@
 		if (src) analyse ();
 		else { buildAll (); fillReg (); buildRows (); status ( '' ); }
 		w.requestAnimationFrame ( draw );
+		if (bootTab === 'l') { bootTab = ''; setTab ( 'l' ); }        /* [新增] 重新整理前停在「學習」頁籤 */
 		return {
 			close: close, reload: reload, setMode: setMode, side: function () { return applied; },
 			relayout: relayout, checkStale: checkStale, checkSel: checkSel, stopPlay: stopPlay,

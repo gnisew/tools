@@ -88,6 +88,7 @@
 		}
 		var ed = mk (), mt = mk ();
 
+		var vfn = null;	/* [篩選同步] 標記清單面板的類型篩選：回傳 false 的標記不畫在聲波／標籤列上（不影響資料、播放、匯出） */
 		function mk () { return {l:[], u:1, a:null, v:null, off:null, s:1}; }
 		function mtOn () { var m = app.multitrack; return !!(m && m.IsOn && m.IsOn ()); }
 		function cx ( n ) { return n === 'mt' ? mt : n === 'ed' ? ed : mtOn () ? mt : ed; }
@@ -1246,10 +1247,18 @@
 				}
 			}).Show ();
 		}
+		/* [修改] 點擊標記：跳到標記起點；若標記有範圍（end），一併選取該範圍 */
+		function pickMarker ( c, id ) {
+			var i = ix (c, id), m;
+			if (i < 0) return ;
+			m = c.l[i];
+			seek (c, m.time);
+			if (m.end && m.end > m.time) app.fireEvent ('RequestRegionSet', m.time, m.end, true);
+		}
 		function selectBetween ( c, id ) {
 			var i = ix (c, id);
 			if (i < 0) return ;
-			app.fireEvent ('RequestRegionSet', c.l[i].time, c.l[i].end || (c.l[i + 1] ? c.l[i + 1].time : dur (c)));
+			app.fireEvent ('RequestRegionSet', c.l[i].time, c.l[i].end || (c.l[i + 1] ? c.l[i + 1].time : dur (c)), true);
 		}
 		function setSelEdge ( c, id, which ) {
 			var i = ix (c, id), r = region (), tm;
@@ -1265,11 +1274,27 @@
 			try { navigator.clipboard && navigator.clipboard.writeText (s); } catch (e) {}
 			OneUp (s, 900);
 		}
+		/* [新增] 時間軸游標樣式（只注入一次）。regions 外掛把選取區的游標寫在元素的 style 上，所以要用 !important 蓋過 */
+		function rulerCss () {
+			if (d.getElementById ('pk_mrk_rcur')) return ;
+			var st = d.createElement ('style');
+			st.id = 'pk_mrk_rcur';
+			st.textContent =
+				'.pk_ruler_hover,.pk_ruler_hover .wavesurfer-region,.pk_ruler_hover .wavesurfer-handle{cursor:text!important}' +
+				'.pk_ruler_hover.pk_ruler_drag .wavesurfer-region{cursor:move!important}' +
+				'.pk_ruler_hover.pk_ruler_drag .wavesurfer-handle{cursor:col-resize!important}';
+			d.head.appendChild ( st );
+		}
 		function view ( c, o ) {
 			var layer, nodes = {}, menu, rmenu, td, hs;
 			function host () { return o.h (); }
 			function stop ( e ) { e.preventDefault (); e.stopImmediatePropagation ? e.stopImmediatePropagation () : e.stopPropagation (); }
-			function hit ( e, m ) { return e.clientY - m.r.top <= 24; }
+			/* [修改] 原本只看高度（頂端 24px 都算時間軸）；波形上方的浮動工具列（音高輪廓「編輯輪廓」按鈕在 top:6px）
+			 * 會被誤當成時間軸而吞掉點擊，所以 .pk_pce 內的事件要排除 */
+			function hit ( e, m ) {
+				if (e.target && e.target.closest && e.target.closest ('.pk_pce')) return false;
+				return e.clientY - m.r.top <= 24;
+			}
 			function node ( t ) {
 				while (t && t !== host ()) {
 					if (t.classList && t.classList.contains ('pk_mrkr')) return t;
@@ -1310,12 +1335,13 @@
 				h = (Math.max (1, o.lh () - 24) >> 0) + 'px';
 				if (layer._h !== h) { layer.style.setProperty ('--m', h); layer._h = h; }
 				stamp = ++c.s;
+				var vl = vfn ? c.l.filter (vfn) : c.l;
 				/* [標籤列 階段 1] 標記名稱常駐顯示在聲波上：先算每個標記的 x，才能知道標籤最多能有多寬 */
-				var xs = [], lon = labelsOn () && !trkShow (), cl = 'pk_mrkrl' + (lon ? ' pk_lbl_on' : '') + (tlOn () && c === ed ? ' pk_tl' : '');	/* [修改] 單軌且開著時間軸：名稱要放在時間軸下方（pk_tl） */
+				var xs = [], lon = labelsOn () && !trkShow (), cl = 'pk_mrkrl' + (lon ? ' pk_lbl_on' : '') + (tlOn () && c === ed ? ' pk_tl' : '') + (trkShow () ? ' pk_trk' : '');	/* [修改] 單軌且開著時間軸：名稱要放在時間軸下方（pk_tl） */
 				if (layer._k !== cl) { layer.className = cl; layer._k = cl; }
-				for (i = 0; i < c.l.length; ++i) { x = mtr.x (c.l[i].time) >> 0; xs[i] = lim && x >= lim ? lim - 1 : x; }
-				for (i = 0; i < c.l.length; ++i) {
-					m = c.l[i]; n = nodes[m.id] || mkNode (m.id); x = xs[i];
+				for (i = 0; i < vl.length; ++i) { x = mtr.x (vl[i].time) >> 0; xs[i] = lim && x >= lim ? lim - 1 : x; }
+				for (i = 0; i < vl.length; ++i) {
+					m = vl[i]; n = nodes[m.id] || mkNode (m.id); x = xs[i];
 					tr = 'translate3d(' + x + 'px,0,0)';
 					cls = 'pk_mrkr' + (m.id === c.a ? ' pk_act' : '') + (m.type === 'chapter' ? ' pk_mrkr_ch' : m.type === 'loop' ? ' pk_mrkr_lp' : '') + (m.end ? ' pk_mrkr_rn' : '');
 					n._s = stamp;
@@ -1442,8 +1468,9 @@
 				mtr = o.m (); sr = el.getBoundingClientRect ();
 				off = mtr.r.left - (sr.left + el.clientLeft); W = el.clientWidth;
 				if (!fold) {
-					for (i = 0; i < c.l.length; ++i) {
-						m = c.l[i];
+					var vl2 = vfn ? c.l.filter (vfn) : c.l;
+					for (i = 0; i < vl2.length; ++i) {
+						m = vl2[i];
 						X0 = (mtr.x (m.time) >> 0) + off; X1 = m.end ? (mtr.x (m.end) >> 0) + off : X0;
 						full = tw (tlabel (m)) + 14;
 						left = X0 < 0 && X1 > 0 ? 0 : X0;	/* 區間起點在畫面左邊：標籤貼著左緣 */
@@ -1720,13 +1747,18 @@
 				if (e.button === 2 || e.which === 3) return openMenu (e, id);
 									if (e.altKey) return renameUi (c, id);
 					if (e.target.classList && e.target.classList.contains ('pk_mrkr_re')) return endDown (e, id);
-				if (c.l[i].locked) return seek (c, c.l[i].time);	/* [新增] 鎖定的標記不能拖，只跳過去 */
+				if (c.l[i].locked) return pickMarker (c, id);	/* [新增] 鎖定的標記不能拖，只跳過去 */
 				if (app.ui && app.ui.InteractionHandler && !app.ui.InteractionHandler.checkAndSet ('marker')) return ;
 				m = c.l[i]; start = m.time; old = ser ( c ); sx = e.clientX; var len0 = m.end ? m.end - m.time : 0;
+				/* [修改] 點在標記「名稱」上時，按下的位置在標記線右邊。原本只要滑鼠有一點抖動，就把標記搬到滑鼠所在的時間
+				 * （|t - start| > 0.001 必然成立），標記與範圍就位移了。改成：只看移動的像素距離，
+				 * 並記住按下時相對標記起點的位置（grab），拖曳時標記只位移「移動量」，不會跳到滑鼠下面。 */
+				var grab = o.m ().t (sx) - start;
 				function move ( ev ) {
-					var mm = o.m (), t = o.m ().t (ev.clientX);
-					if (Math.abs (ev.clientX - sx) > 2 || Math.abs (t - start) > 0.001) moved = true;
-					if (moved) t = snapTime ( c, id, t, mm, ev.shiftKey );	/* [新增] 吸附到其他標記／游標／選取邊界 */
+					var mm = o.m (), t = mm.t (ev.clientX) - grab;
+					if (Math.abs (ev.clientX - sx) > 2) moved = true;
+					if (!moved) return ;
+					t = snapTime ( c, id, t, mm, ev.shiftKey );	/* [新增] 吸附到其他標記／游標／選取邊界 */
 					slide (c, m, len0, t); emit (c, id);
 					ev.preventDefault ();
 				}
@@ -1735,7 +1767,7 @@
 					d.removeEventListener ('mouseup', up);
 					if (app.ui && app.ui.InteractionHandler) app.ui.InteractionHandler.forceUnset ('marker');
 					if (moved) { sort ( c ); hist (c, old, t('mrk.desc.move')); emit (c, id); }
-					else seek (c, start);
+					else pickMarker (c, id);
 					ev && ev.preventDefault ();
 				}
 				d.addEventListener ('mousemove', move, false);
@@ -1784,10 +1816,16 @@
 				stop ( e );
 				if (e.detail > 1) return add (c, {time:m.t (e.clientX)});
 				if (!td || Math.abs (e.clientX - td.x) + Math.abs (e.clientY - td.y) < 4) {
-					seek (c, m.t (e.clientX));
-					/* [新增] 單擊時間軸＝跳到該點並從那裡播放（原本只移動游標）。播放中單擊則直接跳過去繼續播。
-					 * 雙擊仍是在該點加標記：第一下已開始播放，第二下只加標記、不再 seek。 */
-					if (!playing (c)) app.fireEvent ('RequestPlay');
+					/* [修改] 單擊時間軸：
+					 *   播放中 → 暫停（不跳轉）；
+					 *   暫停／停止時 → 跳到該點並從那裡播放。
+					 * 雙擊仍是在該點加標記：第二下（e.detail > 1）只加標記，不再切換播放狀態。
+					 * （原本：播放中單擊會直接跳過去繼續播） */
+					if (playing (c)) app.fireEvent ('RequestPause');
+					else {
+						seek (c, m.t (e.clientX));
+						app.fireEvent ('RequestPlay');
+					}
 				}
 				td = null;
 			}
@@ -1863,7 +1901,7 @@
 					hist (c, p.old, p.re ? T ('desc_range_edit') : t('mrk.desc.move'));
 					emit (c, p.id);
 				}
-				else seek (c, p.start);
+				else pickMarker (c, p.id);
 			}
 			function tcancel () {
 				if (tp && tp.drag) {
@@ -1883,6 +1921,26 @@
 			hs.addEventListener ('touchmove', tmove, {passive:false, capture:true});
 			hs.addEventListener ('touchend', tend, true);
 			hs.addEventListener ('touchcancel', tcancel, true);
+
+			/* [新增] 游標：滑鼠在時間軸（頂端 24px）上一律是文字游標，即使有選取範圍（選取區原本會變成十字移動游標）；
+			 * 但在時間軸上按住選取區拖曳時，仍維持十字（移動）游標。樣式見 rulerCss ()。 */
+			rulerCss ();
+			function rcMove ( e ) {
+				var on = !node (e.target) && hit (e, o.m ());
+				if (hs.classList.contains ('pk_ruler_hover') !== on) hs.classList.toggle ('pk_ruler_hover', on);
+			}
+			function rcLeave () { hs.classList.remove ('pk_ruler_hover'); }
+			function rcUp () { hs.classList.remove ('pk_ruler_drag'); d.removeEventListener ('mouseup', rcUp, true); }
+			function rcDown ( e ) {
+				if ((e.button !== undefined && e.button !== 0) || node (e.target) || !hit (e, o.m ())) return ;
+				if (!e.target.closest || !e.target.closest ('.wavesurfer-region')) return ;	/* 只有按在選取區上才是「拖曳選取區」 */
+				hs.classList.add ('pk_ruler_drag');
+				d.addEventListener ('mouseup', rcUp, true);
+			}
+			hs.addEventListener ('mousemove', rcMove, true);
+			hs.addEventListener ('mouseleave', rcLeave, true);
+			hs.addEventListener ('mousedown', rcDown, true);
+
 			var ts = o.tr ? o.tr () : null;
 			if (ts) {
 				ts.addEventListener ('mousedown', trkDown, true);
@@ -1910,6 +1968,11 @@
 				hs.removeEventListener ('touchmove', tmove, true);
 				hs.removeEventListener ('touchend', tend, true);
 				hs.removeEventListener ('touchcancel', tcancel, true);
+				hs.removeEventListener ('mousemove', rcMove, true);
+				hs.removeEventListener ('mouseleave', rcLeave, true);
+				hs.removeEventListener ('mousedown', rcDown, true);
+				rcUp ();
+				hs.classList.remove ('pk_ruler_hover');
 				if (layer && layer.parentNode) layer.parentNode.removeChild (layer);
 				pvClean ();
 				if (menu) menu.destroy ();
@@ -2109,6 +2172,7 @@
 		function draw ( c ) { c.v && c.v (); }
 		q.drawEd = function () { draw ( ed ); };
 		q.drawMt = function () { draw ( mt ); };
+		q.setViewFilter = function ( fn ) { vfn = typeof fn === 'function' ? fn : null; redraw (); };
 		q.draw = function () { draw (ed); draw (mt); };
 
 		app.listenFor ('MrkrAdd', drop);
@@ -2166,4 +2230,3 @@
 	PKAE._deps.mrk = PKMrk;
 
 })( window, document, PKAudioEditor );
-

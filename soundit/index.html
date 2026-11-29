@@ -2,6 +2,13 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
+	<script>
+		/* [新增] 在最外層（window、捕捉階段）一律擋掉瀏覽器原生右鍵選單。
+		 * 原因：先前只在 document 的冒泡階段擋，只要中途有元素呼叫 stopPropagation（例如工具列、輪廓編輯列），
+		 * 事件到不了 document，瀏覽器選單就會跳出來。捕捉階段最先執行，不受後面 stopPropagation 影響；
+		 * 這裡不呼叫 stopPropagation，所以自訂的右鍵選單（pk_ctxmn）照常運作。 */
+		window.addEventListener('contextmenu', function (e) { e.preventDefault(); }, true);
+	</script>
 	<title>Soundit 聲一</title>
 	<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230a0a0a'/%3E%3Cpath d='M6 16v0M10 11v10M14 7v18M18 12v8M22 9v14M26 14v4' stroke='%235af2ff' stroke-width='2.4' stroke-linecap='round'/%3E%3C/svg%3E">
 	<meta charset="utf-8" />
@@ -78,6 +85,8 @@
 	<script src="state.js"></script>
 	<script src="ab.js"></script>
 	<script src="engine.js"></script>
+	<script src="envelope.js"></script>
+	<script src="envelope-ui.js"></script>
 	<script src="actions.js"></script>
 	<script src="drag.js"></script>
 	<script src="import-queue.js"></script>
@@ -95,10 +104,10 @@
 	<script src="timepitch-psola.js?v=tp7"></script>
 	<script src="timepitch-speech.js?v=tp8"></script>
 	<script src="tone-systems.js?v=tc1"></script>
-	<script src="tone-change.js?v=tc3"></script>
+	<script src="tone-change.js?v=tc4"></script>
 	<script src="ui-pitch-contour.js?v=tp5"></script>
 	<script src="ui-pitch-contour-edit.js?v=tp8"></script>
-	<script src="ui-fx-timepitch.js?v=tp9"></script>
+	<script src="ui-fx-timepitch.js?v=tp11"></script>
 	<script src="practice-live.js?v=tp11"></script>
 	<script src="phonetic-view.js?v=ph1"></script>
 	<script src="local.js"></script>

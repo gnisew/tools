@@ -1,6 +1,11 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
+	<script>
+		/* [新增] 在最外層（window、捕捉階段）一律擋掉瀏覽器原生右鍵選單。
+		 * 原因：這是獨立的 iframe／視窗文件，主視窗的 keys.js 管不到這裡，所以要自己擋。 */
+		window.addEventListener('contextmenu', function (e) { e.preventDefault(); }, true);
+	</script>
 	<script>window.update = function(){};</script>
 	<title>Soundit - Frequency Analysis</title>
 	<style>
@@ -71,12 +76,30 @@
 		background:#3C3C3C;
 	}
 
+	/* [新增] 提示文字、頻率刻度（用 span，避免吃到上面 div 的全域樣式） */
+	.ax,#hint{position:absolute;z-index:2;pointer-events:none;user-select:none;font:9px/1 Arial,sans-serif;color:#5d6a77}
+	#hint{left:0;right:0;top:50%;margin-top:22px;text-align:center;font:12px/16px Arial,sans-serif;transition:opacity .25s}
+	#hint.off{opacity:0}
+	.axy{right:5px;transform:translateY(-50%);color:#9aa6b2;text-shadow:0 0 2px #000,0 0 3px #000}
+	.axx{bottom:3px;transform:translateX(-50%)}
+
+	/* [新增] 嵌入模式（?iframe）的外觀：標題縮成左上角小標籤、按鈕改成低調的半透明小鈕、拖曳條只在滑過時亮起 */
+	.b #ttl{top:9px;left:12px;right:auto;margin:0;text-align:left;font:600 10px/1 Arial,sans-serif;letter-spacing:1.6px;color:#7d8a96;opacity:1}
+	.b #hint{margin-top:-8px}
+	.b #d,.b #e{top:6px;height:18px;font:9px/18px Arial,sans-serif;background:rgba(255,255,255,.1);color:#cfd6dd;opacity:1;transition:background .15s,color .15s}
+	.b #d:hover,.b #e:hover{background:#5af2ff;color:#041014}
+	.b #e{right:64px}
+	.b #f{background:transparent;transition:background .15s}
+	.b #f:hover,.c #f{background:rgba(90,242,255,.55)}
+
 	</style>
 	<meta charset="utf-8" />
 </head>
 <body>
 	<canvas id="fr" width="600" height="188" style="width:100%;height:100%;display:block" aria-label="Frequency analyser"></canvas>
 	<div id="ttl">FREQUENCY ANALYSER</div>
+
+	<span id="hint"></span>
 
 	<a id="d" role="button" tabindex="0" onclick="dock()">DOCK</a>
 	<a id="e" role="button" tabindex="0" aria-label="Close" onclick="remove()">X</a>
@@ -97,6 +120,20 @@
 		}
 		d.getElementById ('ttl').textContent = L ('win.freq_analyser', 'FREQUENCY ANALYSER');
 		d.getElementById ('d').textContent = L ('win.dock', 'DOCK');
+
+			/* [新增] 沒資料時的提示：這兩個視窗只在「播放中」才有畫面 */
+			function T ( key, zh, en ) {
+				var s = L (key, '');
+				if (s) return s;
+				var lang = '';
+				try { lang = (iframe ? w.parent : w.opener).PKLocale.getLang (); } catch (e) {}
+				return lang === 'en' ? en : zh;
+			}
+			var hint = d.getElementById ('hint');
+			hint.textContent = T ('win.hint_play', '按下播放，即可看到即時畫面', 'Press play to see live data');
+			/* 取樣率（用來算頻率刻度位置）；取不到就當 44100 */
+			var sr = 44100;
+			try { sr = (iframe ? w.parent : w.opener).PKAudioEditor.engine.wavesurfer.backend.ac.sampleRate || 44100; } catch (e) {}
 		var canvas = d.getElementById('fr');
 		var ctx = canvas.getContext('2d', {alpha:true, antialias:false});
 
@@ -159,9 +196,20 @@
 			var bufferLength = 240;
 			var value_changed = false;
 
+				/* [新增] 頻率刻度：長條是線性頻率，第 i 條 ＝ 第 2i 個 FFT 頻帶（每頻帶 sr/1024 Hz） */
+				[5000, 10000, 15000, 20000].forEach (function ( f ) {
+					var pct = f * 512 / sr / bufferLength * 100;
+					if (pct > 96) return ;
+					var s = d.createElement ('span');
+					s.className = 'ax axx';
+					s.style.left = pct + '%';
+					s.textContent = (f / 1000) + 'k';
+					d.body.appendChild (s);
+				});
+
 			/* AnalyserNode 預設範圍 -100 ~ -30 dB（主程式沒改過），格線與數值讀出依此換算 */
 			var DB_MIN = -100, DB_RANGE = 70;
-			var GRID = [-40, -60, -80];
+			var GRID = [-50, -70, -90];	/* [修改] 原本 -40、-60、-80；嵌入視窗上方有標題，往下挪 10 dB 避免重疊 */
 
 			/* 0~255 → 顏色查表，避免每幀組字串；原本 R 超過 255 時靠瀏覽器截斷，這裡明確截斷 */
 			var LUT = [];
@@ -266,6 +314,7 @@
 				}
 				else {
 					if (value_changed) return ;
+					hint.className = 'off';
 					value_changed = true;
 
 					window.requestAnimationFrame(function () {

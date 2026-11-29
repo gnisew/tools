@@ -9,7 +9,7 @@ var activeMultitrackFor = h.activeMultitrackFor;
 
 		/* 新增：使用者拖曳調整的高度偏移（px，可正可負），各種停靠內容共用，存在 localStorage 'pk_dockx' */
 		var DOCK_MIN = 60;
-		var base = 130;
+		var base = 160;
 		var extra = 0;
 		try { extra = parseInt ( w.localStorage.getItem ('pk_dockx'), 10 ) || 0; } catch (e) {}
 		function effective () { return Math.max ( DOCK_MIN, base + extra ); }
@@ -790,3 +790,5 @@ PKAE._deps._makeUIMainView = _makeUIMainView;
 	PKAE._deps._makeMobileScroll = _makeMobileScroll;
 
 })( window, document, PKAudioEditor );
+
+

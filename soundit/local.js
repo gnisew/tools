@@ -137,7 +137,8 @@
 				comp: compression,
 				thumb: PKAudioEditor.engine.GetWave (buffer),
 				samplerate: sample_rate,
-				markers: app.mrk ? app.mrk.serEd () : []
+				markers: app.mrk ? app.mrk.serEd () : [],
+				env: app.envui && app.envui.serialize ? app.envui.serialize () : null	/* [新增] 波封控制點；載入草稿時由 engine.LoadDB 還原 */
 			};
 
 			var trans = db.transaction(['sessions'], 'readwrite');
@@ -331,7 +332,7 @@
 			 * files 對應「從電腦載入 / 網址」的檔案；auto 對應自動還原的工作階段。
 			 * 以長度 d 比對（差 0.5 秒內才還原），避免同名但不同內容的檔案跳到錯的位置。 */
 			var POS_KEY = 'pk_pos', POS_MAX = 40;
-			var cur_key = null, pending_auto = null, armed = false, last_sig = '';
+			var cur_key = null, pending_auto = null, armed = false, applying = false, last_sig = '';
 
 			function posRead () {
 				try {
@@ -360,28 +361,49 @@
 				return (h ? h + ':' + (m < 10 ? '0' : '') : '') + m + ':' + (sec < 10 ? '0' : '') + sec;
 			}
 			function savePos () {
-				if (!armed || mtOn ()) return ;
+				if (!armed || applying || mtOn ()) return ;
 				var ws = posWS ();
 				if (!ws) return ;
 				var t = ws.getCurrentTime (), dur = ws.getDuration ();
-				var sig = cur_key + '|' + t.toFixed (1) + '|' + dur.toFixed (1);
+				/* [新增] 畫面縮放範圍（有放大才記）與選取範圍（有選取才記） */
+				var v = null, sl = null, rg = ws.regions && ws.regions.list && ws.regions.list[ 0 ];
+				if (ws.ZoomFactor > 1.001 && ws.VisibleDuration > 0) v = [ +(+ws.LeftProgress || 0).toFixed (3), +(+ws.VisibleDuration).toFixed (3) ];
+				if (rg && rg.end > rg.start) sl = [ +rg.start.toFixed (3), +rg.end.toFixed (3) ];
+				var sig = cur_key + '|' + t.toFixed (1) + '|' + dur.toFixed (1) + '|' + (v ? v.join (',') : '') + '|' + (sl ? sl.join (',') : '');
 				if (sig === last_sig) return ;
 				last_sig = sig;
 				var o = posRead ();
-				var rec = (t >= 3 && t <= dur - 3) ? { t: +t.toFixed (2), d: +dur.toFixed (2), ts: Date.now () } : null;
+				var rec = ((t >= 3 && t <= dur - 3) || v || sl) ? { t: +t.toFixed (2), d: +dur.toFixed (2), ts: Date.now () } : null;
+				if (rec && v) rec.v = v;
+				if (rec && sl) rec.s = sl;
 				if (cur_key) { if (rec) o.files[ cur_key ] = rec; else delete o.files[ cur_key ]; }
 				if (rec) o.auto = rec; else delete o.auto;
 				posWrite ( o );
 			}
+			/* [修改] 除了播放位置，也還原選取範圍與畫面縮放（rec.s＝[起,迄]、rec.v＝[畫面最左,畫面長度]，單位秒） */
 			function applyPos ( rec ) {
 				var ws = posWS ();
 				if (!ws || !rec) return ;
 				var dur = ws.getDuration ();
-				if (Math.abs ( rec.d - dur ) > 0.5 || rec.t < 3 || rec.t > dur - 3) return ;
-				app.fireEvent ('RequestSeekTo', rec.t / dur);
-				if (typeof OneUp === 'function') {
-					var s = PKLocale.t ('pos.resumed', { time: fmtTime ( rec.t ) });
-					OneUp ( s && s !== 'pos.resumed' ? s : 'Resumed at ' + fmtTime ( rec.t ), 1800 );
+				if (Math.abs ( rec.d - dur ) > 0.5) return ;
+				var s = rec.s, v = rec.v, tOk = rec.t >= 3 && rec.t <= dur - 3;
+				if (!( s instanceof Array && s.length === 2 && s[ 0 ] >= 0 && s[ 1 ] > s[ 0 ] && s[ 1 ] <= dur + 0.01 )) s = null;
+				if (!( v instanceof Array && v.length === 2 && v[ 1 ] > 0.5 && v[ 1 ] < dur )) v = null;
+				if (!tOk && !s && !v) return ;
+				applying = true;
+				if (s) app.fireEvent ('RequestSelect', false, [ s[ 0 ], Math.min ( dur, s[ 1 ] ) ]);		/* 選取會把游標移到起點，所以游標、畫面放在後面再處理 */
+				setTimeout (function () {
+					try {
+						if (tOk) app.fireEvent ('RequestSeekTo', rec.t / dur);
+						else if (s) app.fireEvent ('RequestSeekTo', s[ 0 ] / dur);
+						if (v) app.fireEvent ('RequestViewSet', v[ 0 ], v[ 1 ]);
+					} catch (e) { console.error (e); }
+					applying = false;
+					last_sig = '';
+				}, 40);
+				if (tOk && typeof OneUp === 'function') {
+					var m = PKLocale.t ('pos.resumed', { time: fmtTime ( rec.t ) });
+					OneUp ( m && m !== 'pos.resumed' ? m : 'Resumed at ' + fmtTime ( rec.t ), 1800 );
 				}
 			}
 
@@ -394,14 +416,82 @@
 				var rec = null;
 				if (pending_auto) { rec = pending_auto; pending_auto = null; }
 				else if (key) rec = posRead ().files[ key ];
+				/* [新增] 一般載入檔案（有 file_key）：用檔案識別碼找上次的波封；自動還原／草稿走 LoadDB 預約，這裡 erec 會是空的 */
+				var erec = key ? envRead ().files[ key ] : null;
 				armed = false;
 				last_sig = '';
-				setTimeout (function () { applyPos ( rec ); armed = true; }, 80);
+				setTimeout (function () {
+					applyPos ( rec );
+					applyEnv ( erec );
+					armed = true;
+					last_env_sig = '';
+					saveEnv ();	/* 載入完成後，用目前的狀態覆寫一次（換了檔案就清掉舊的 auto） */
+				}, 80);
 			});
 			setInterval ( savePos, 2500 );
 			w.addEventListener ('pagehide', savePos);
 			w.addEventListener ('visibilitychange', function () {
 				if (d.visibilityState === 'hidden') savePos ();
+			});
+
+			/* ===== [新增] 記住波封（重新整理後還原控制點）=====
+			 * 標記跟著音訊存在自動保存（IndexedDB）裡；波封原本沒存，所以重新整理後點會消失。
+			 * 做法比照上面的播放位置：localStorage 'pk_env'：{ files:{ 檔案識別碼:rec }, auto:rec }
+			 *   rec = { d:長度, ts, p:[[時間,增益]…], u:波封/原音, l:顯示線 }（格式同 app.envui.serialize，多了 d、ts）
+			 * 只存很小的一份資料，不必重存整段音訊，所以編輯後馬上存（延遲 0.4 秒），播放中、尚未自動保存時重新整理也不會丟。
+			 * 要等載入／還原完成（armed）才開始寫，避免開頁面時的清除動作蓋掉還沒讀的紀錄。 */
+			var ENV_KEY = 'pk_env', ENV_MAX = 40, last_env_sig = '', env_t = 0;
+
+			function envRead () {
+				try {
+					var o = JSON.parse ( w.localStorage.getItem ( ENV_KEY ) || '{}' );
+					o.files = o.files || {};
+					return o;
+				} catch (e) { return { files: {} }; }
+			}
+			function envWrite ( o ) {
+				try {
+					var ks = Object.keys ( o.files );
+					if (ks.length > ENV_MAX) {
+						ks.sort (function ( a, b ) { return o.files[ a ].ts - o.files[ b ].ts; });
+						for (var i = 0; i < ks.length - ENV_MAX; ++i) delete o.files[ ks[ i ] ];
+					}
+					w.localStorage.setItem ( ENV_KEY, JSON.stringify ( o ) );
+				} catch (e) {}
+			}
+			function saveEnv () {
+				if (env_t) { clearTimeout ( env_t ); env_t = 0; }
+				if (!armed || applying || mtOn ()) return ;
+				var ws = posWS ();
+				if (!ws) return ;
+				var u = app.envui, st = u && u.serialize ? u.serialize () : null, dur = ws.getDuration ();
+				var sig = cur_key + '|' + dur.toFixed (1) + '|' + (st ? JSON.stringify ( st ) : '');
+				if (sig === last_env_sig) return ;
+				last_env_sig = sig;
+				var o = envRead (), rec = st ? { d: +dur.toFixed (2), ts: Date.now (), p: st.p, u: st.u, l: st.l } : null;
+				if (cur_key) { if (rec) o.files[ cur_key ] = rec; else delete o.files[ cur_key ]; }
+				if (rec) o.auto = rec; else delete o.auto;
+				envWrite ( o );
+			}
+			function saveEnvLater () {
+				if (env_t) return ;
+				env_t = setTimeout (function () { env_t = 0; saveEnv (); }, 400);
+			}
+			/* 檔案長度相符（差 0.5 秒內）才還原，避免同名但不同內容的檔案套到錯的波封 */
+			function applyEnv ( rec ) {
+				var ws = posWS ();
+				if (!ws || !rec || !app.envui || !app.envui.restore) return ;
+				if (Math.abs ( rec.d - ws.getDuration () ) > 0.5) return ;
+				applying = true;
+				try { app.envui.restore ( rec ); } catch (e) { console.error (e); }
+				applying = false;
+			}
+			app.listenFor ('DidEnvelopeEdit', saveEnvLater);
+			app.listenFor ('DidEnvelopeState', saveEnvLater);
+			app.listenFor ('DidUpdateLen', saveEnvLater);	/* 長度變了，記錄裡的長度也要跟著更新 */
+			w.addEventListener ('pagehide', saveEnv);
+			w.addEventListener ('visibilitychange', function () {
+				if (d.visibilityState === 'hidden') saveEnv ();
 			});
 
 			function tick () {
@@ -440,6 +530,9 @@
 							{
 								var ap = posRead ().auto;
 								pending_auto = ap && Math.abs ( ap.d - rec.durr ) <= 0.5 ? ap : null;
+								/* [新增] 波封：自動保存的紀錄不含波封，改從 localStorage 補上（長度相符才還原），交給 LoadDB 預約還原 */
+								var ea = envRead ().auto;
+								rec.env = ea && Math.abs ( ea.d - rec.durr ) <= 0.5 ? ea : null;
 								app.engine.LoadDB ( rec );
 								/* 保險：若 LoadDB 沒觸發 DidLoadFile，仍要還原位置並啟用記錄 */
 								setTimeout (function () {
@@ -466,5 +559,3 @@
 	PKAudioEditor._deps.fls = SaveLocal;
 
 })( window, document, PKAudioEditor );
-
-

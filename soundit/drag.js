@@ -44,9 +44,6 @@
 
 	parent.dragNDrop = function( body, overlay_id, callback, method, _clss ) {
 
-		if( ( 'ontouchstart' in window ) )
-			return "mobile";
-
 		var method_lut = {
 				'text'		 :	'readAsText',
 				'binary'	 :	'readAsBinaryText',
@@ -131,6 +128,10 @@
 					if( iq && iq.HandleDrop && iq.HandleDrop( files ) )
 						return false;
 
+					/* [新增] 沒有 callback 就不用把檔案讀進記憶體（例如多軌模式下不是這裡處理） */
+					if( !callback )
+						return false;
+
 					/* [修改] 原本 while( len-- ) 由最後一個往前讀，順序顛倒；而且共用同一個 FileReader，
 					 * 同時讀多個檔案會互相打架。改成依原順序、一個讀完才讀下一個 */
 					var queue = Array.prototype.slice.call( files ),
@@ -156,3 +157,17 @@
 		})( body );
 	};
 })( window );
+
+
+/* [新增] 自動啟用整頁拖放載入音檔。
+ * 原本 dragNDrop 只有定義、沒有任何地方呼叫，所以拖進來的檔案被瀏覽器直接開啟。
+ * 檔案實際交給 PKAudioEditor.importq.HandleDrop（放開時才查找，所以不受載入順序影響）。 */
+(function () {
+	function start () {
+		try {
+			window.dragNDrop && window.dragNDrop( document.body, null, null, 'arrayBuffer' );
+		} catch ( e ) { console.error( e ); }
+	}
+	if( document.body ) start ();
+	else document.addEventListener( 'DOMContentLoaded', start );
+})();

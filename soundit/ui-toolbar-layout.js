@@ -39,7 +39,8 @@
 	var KEY = 'pk_tbl';
 	var V = 1;
 	var BUILTIN = ['time', 'transport', 'actions', 'selection'];	/* [新增] 原本就在工具列裡的四個面板（attach 時一定要找得到） */
-	var PANELS = BUILTIN.concat ( ['meter'] );	/* [修改] 多了 meter：電平表，由 ui-mainview.js 事後接上（attachMeter） */
+	var PANELS = BUILTIN.concat ( ['meter', 'envelope'] );	/* [修改] 多了 envelope：波封工具列，由 envelope-ui.js 事後接上（attachEnvelope） */
+	/* [修改] 多了 meter：電平表，由 ui-mainview.js 事後接上（attachMeter） */
 	var BARS = ['transport', 'actions'];
 
 	/* 按鈕 id → 原本按鈕上的 class（用 class 辨識，所以不用改原本的檔案） */
@@ -112,8 +113,8 @@
 		{ id: 'follow', cat: 'view', face: 'FOL', ev: ['RequestViewFollowCursorToggle'] },
 		{ id: 'peak_sep', cat: 'view', face: '|||', ev: ['RequestViewPeakSeparatorToggle'] },
 		{ id: 'timeline', cat: 'view', face: 'TL', ev: ['RequestViewTimelineToggle'] },
-		{ id: 'freq', cat: 'view', face: 'EQ', ev: ['RequestShowFreqAn', 'eq', [1]] },
-		{ id: 'spec', cat: 'view', face: 'SP', ev: ['RequestShowFreqAn', 'sp', [1]] },
+		{ id: 'freq', cat: 'view', face: 'EQ', ev: ['RequestShowFreqAn', 'eq', [1, 1]] },
+		{ id: 'spec', cat: 'view', face: 'SP', ev: ['RequestShowFreqAn', 'sp', [1, 1]] },
 		{ id: 'mixer', cat: 'view', face: 'MX', run: function ( app ) {
 			var mt = app.multitrack;
 			if (mt && mt.IsOn && !mt.IsOn ()) mt.Toggle ( true );
@@ -123,6 +124,10 @@
 		{ id: 'markers', cat: 'view', face: '\u2691', run: function ( app ) {
 			var P = app._deps.mrkpanel;
 			P && P.toggle ();
+		} },
+		{ id: 'envelope', cat: 'view', face: '\u223F', run: function ( app ) {	/* [新增] 波封工具列 顯示／隱藏 */
+			var T = app._deps.tbl;
+			T && T.toggle ('envelope');
 		} },
 		{ id: 'meter', cat: 'view', face: 'LV', run: function ( app ) {
 			var T = app._deps.tbl;
@@ -155,7 +160,9 @@
 		return {
 			v: V,
 			order: PANELS.slice (),
-			hide: { selection: 1, meter: 1 },	/* [修改] 預設隱藏「選取工具列」與「電平表」（原本是 {}，全部顯示） */
+			hide: { selection: 1, meter: 1, envelope: 1 },	/* [修改] 波封工具列預設隱藏 */
+			envk: 1,	/* [新增] 標記「這份設定認得波封工具列」：舊設定沒有這個欄位，載入時波封工具列維持預設隱藏 */
+			/* [修改] 預設隱藏「選取工具列」與「電平表」（原本是 {}，全部顯示） */
 			bars: { transport: DEF.transport.slice (), actions: DEF.actions.slice () },
 			tm: { t: 1, h: 1 },
 			x: { t: 0, h: 0 },	/* [新增] 桌面版精簡時間：往右多顯示「總長度」「滑鼠位置時間」（預設都不顯示） */
@@ -190,7 +197,7 @@
 			s.order = ord;
 		} else s.order = ids.slice ();
 		/* [修改] 預設 hide 不再是空物件：已存過設定時，先清空再依存檔還原，否則使用者手動「顯示」過的面板重新整理後會又被預設隱藏 */
-		if (o.hide && typeof o.hide === 'object') { s.hide = {}; ids.forEach ( function ( id ) { if (o.hide[ id ]) s.hide[ id ] = 1; }); }
+		if (o.hide && typeof o.hide === 'object') { s.hide = {}; ids.forEach ( function ( id ) { if (o.hide[ id ]) s.hide[ id ] = 1; }); if (!o.envk) s.hide.envelope = 1; }	/* [修改] 舊設定（沒有 envk）的波封工具列一律先隱藏 */
 
 		if (o.bars && typeof o.bars === 'object') {
 			var nb = { transport: [], actions: [] }; seen = {};
@@ -751,6 +758,36 @@
 		if (tb) apply ();
 	}
 
+	/* [新增] 在工具列上按右鍵 → 選單：自訂工具列、調整排列、以及各工具列的顯示／隱藏（顯示中的打勾）。
+	 * 用專案的 ContextMenu（contextmenu.js）。每次開啟前重建選項，勾選狀態才會是最新的。
+	 * 調整排列中不顯示（那時右鍵與點擊都被 block () 擋掉）。長按（pk_ctxmn）也走同一套。 */
+	var tbMenu = null;
+	function escHtml ( s ) { return String ( s ).replace ( /&/g, '&amp;' ).replace ( /</g, '&lt;' ).replace ( />/g, '&gt;' ); }
+	function buildTbMenu () {
+		var CMc = PKAE._deps.ContextMenu;
+		if (!CMc || !tb) return null;
+		if (!tbMenu) tbMenu = new CMc ( tb );
+		tbMenu.options = [];
+		tbMenu.addOption ( escHtml ( lt ('view.tb_custom') ), function () { openDlg (); } );
+		tbMenu.addOption ( escHtml ( lt ('view.tb_edit') ), function () { enterEdit (); } );
+		tbMenu.addOption ( '', null, '<div style="height:1px;margin:4px 0;background:var(--bd,#2a2f36)"></div>' );
+		panelIds ().forEach ( function ( id ) {
+			if (!els[ id ]) return ;	/* 還沒接上的面板（電平表、波封工具列）不列 */
+			var c = customOf ( id ), name = c ? c.name : lt ('view.tb_' + id);
+			tbMenu.addOption ( escHtml ( name ) + (S.hide[ id ] ? '' : ' &#10004;'), function () { T.toggle ( id ); } );
+		});
+		return tbMenu;
+	}
+
+	/* [新增] 波封工具列（envelope-ui.js 建好 DOM 後呼叫）：和其他面板一樣可顯示／隱藏、拖曳換位置、浮動 */
+	function attachEnvelope ( el ) {
+		if (els.envelope || !el) return ;
+		els.envelope = el;
+		el.setAttribute ('data-tbp', 'envelope');
+		el.__builtin = 1;
+		if (tb) apply ();
+	}
+
 	/* ---------- 接上工具列 ---------- */
 
 	function attach ( ui ) {
@@ -780,6 +817,16 @@
 		tb.addEventListener ('pointermove', onMove, false);
 		tb.addEventListener ('pointerup', onUp, false);
 		tb.addEventListener ('pointercancel', onUp, false);
+		/* [新增] 工具列右鍵選單（桌機右鍵；觸控長按走 pk_ctxmn） */
+		tb.addEventListener ('contextmenu', function ( e ) {
+			if (editing || dlg) return ;
+			var m = buildTbMenu ();
+			if (m) m.open ( e );
+		}, false);
+		tb.addEventListener ('pk_ctxmn', function ( e ) {
+			if (editing || dlg) { e.stopImmediatePropagation (); return ; }
+			buildTbMenu ();
+		}, true);
 		w.addEventListener ('resize', function () { placePill (); panelIds ().forEach ( posFloat ); relayout (); }, false);	/* [修改] 多呼叫 relayout () */
 		/* [新增] 容器寬度變化（側欄開關等）、app 的 class 變化（多軌 pk_mt_on／手機版 pk_mob）也要重新判斷 */
 		try {
@@ -1151,6 +1198,7 @@
 		dockAll: function () { S.float = {}; changed (); },
 		/* [新增] 電平表 */
 		attachMeter: attachMeter,
+		attachEnvelope: attachEnvelope,	/* [新增] */
 		meterDock: function () { return S.mdock; },
 		setMeterDock: function ( v ) { S.mdock = v === 'bar' ? 'bar' : 'foot'; delete S.float.meter; changed (); },
 		exportFile: function () {

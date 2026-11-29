@@ -219,6 +219,7 @@ PKLocale.register ('zh-TW', {
 	'rec.channels_stereo': '立體聲',
 	'rec.channels_need_stereo': '目前文件是單聲道，仍會以單聲道錄音',
 	'view.tb_meter': '電平表',
+	'view.tb_envelope': '波封工具列',	/* [新增] */
 	'view.tb_meter_bar': '電平表：放在工具列（窄版）',
 	'view.tb_actions': '複製貼上剪下列',
 	'view.tb_selection': '選取區塊',
@@ -338,6 +339,7 @@ PKLocale.register ('zh-TW', {
 	'tbl.btn.id3': 'ID3 標籤',
 	'tbl.btn.phonetic': '語音頻譜分析',
 	'tbl.btn.meter': '電平表 開／關',
+	'tbl.btn.envelope': '波封工具列 開／關',	/* [新增] */
 
 	'help.store_offline': '安裝為應用程式（可離線使用）',
 	'help.update_offline': '更新離線版本',
@@ -543,6 +545,26 @@ PKLocale.register ('zh-TW', {
 	'mt.ctx.delete_clip': '刪除片段',
 	'mt.ctx.crossfade': '交叉淡入淡出',
 	'mt.ctx.fade_in': '淡入',
+	/* [新增] 片段波封 */
+	'mt.env_toggle': '波封編輯：選取片段後點波形新增控制點',
+	'mt.ctx.env_edit_on': '波封：編輯模式',
+	'mt.ctx.env_edit_off': '波封：結束編輯',
+	'mt.ctx.env_use': '波封：停用',
+	'mt.ctx.env_enable': '波封：啟用',
+	'mt.ctx.env_bake': '波封：烘焙進音訊',
+	'mt.ctx.env_clear': '波封：清除',
+	'mt.msg.env_pick': '先選一個片段，再點它的波形新增控制點',
+	'mt.msg.env_none': '這個片段還沒有波封',
+	'mt.msg.env_off': '波封：停用（原音量）',
+	'mt.msg.env_on': '波封：啟用',
+	'mt.msg.env_cleared': '已清除波封',
+	'mt.msg.env_nobake': '沒有需要烘焙的波封',
+	'mt.msg.env_baked': '已烘焙進音訊',
+	'mt.msg.env_max': '波封控制點已達上限',
+	'mt.desc.env_edit': '編輯波封',
+	'mt.desc.env_toggle': '切換波封',
+	'mt.desc.env_clear': '清除波封',
+	'mt.desc.env_bake': '烘焙波封',
 	'mt.ctx.fade_out': '淡出',
 	'mt.ctx.crossfade_on': '開啟交叉淡入淡出',
 	'mt.ctx.crossfade_off': '關閉交叉淡入淡出',
@@ -1269,3 +1291,5 @@ PKLocale.register ('zh-TW', {
 
 	'lang.switch': '語言'
 }, { name: '繁體中文', match: ['zh'] });
+
+

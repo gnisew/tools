@@ -43,6 +43,19 @@
 			return {a:a, u8:u8, u16:u16, f32:f32, str:str};
 		}
 
+		/* [新增] 從 ENV 區塊取出第 i 個片段的波封點（資料不合格就當沒有） */
+		function envFrom ( chunk, i ) {
+			var e = chunk && chunk[i] && chunk[i].p;
+			if (!e || !e.length) return null;
+			var out = [];
+			for (var k = 0; k < e.length && k < 5000; ++k) {
+				var tm = e[k] && e[k][0] / 1;
+				var gv = e[k] && e[k][1] / 1;
+				if (isFinite ( tm ) && isFinite ( gv )) out.push ({time: Math.max (0, tm), val: Math.max (0, Math.min (8, gv))});
+			}
+			return out.length ? out : null;
+		}
+
 		q.IsBuffer = function ( buf ) {
 			if (!buf || buf.byteLength < 4) return false;
 			var u = new Uint8Array ( buf, 0, 4 );
@@ -172,6 +185,31 @@
 				if (mb.length & 3) parts.push (new Uint8Array (4 - (mb.length & 3)));
 			}
 
+			/* [新增] 片段波封：ENV 區塊（JSON）。{ "片段序號": {p:[[來源時間,增益],…], o:1（停用）} }；
+			 * 放在檔尾，舊版讀檔會當成未知區塊略過，不影響其他資料 */
+			var env_obj = {};
+			var env_n = 0;
+			for (i = 0; i < clips.length; ++i) {
+				var ce = clips[i].env;
+				if (!ce || !ce.length) continue;
+				env_obj[i] = {p: ce.map (function ( p ) {
+					return [Math.round (p.time * 10000) / 10000, Math.round (p.val * 10000) / 10000];
+				})};
+				if (clips[i].env_off) env_obj[i].o = 1;
+				++env_n;
+			}
+			if (env_n) {
+				var eb = enc.encode (JSON.stringify (env_obj));
+				meta = new ArrayBuffer (8);
+				mu = new Uint8Array ( meta );
+				md = new DataView ( meta );
+				mu[0] = 69; mu[1] = 78; mu[2] = 86;
+				md.setUint32 (4, eb.length, true);
+				parts.push ( meta );
+				parts.push ( eb );
+				if (eb.length & 3) parts.push (new Uint8Array (4 - (eb.length & 3)));
+			}
+
 			var blob = new Blob (parts, {type:'application/x-soundit-session'});
 			return blob;
 		};
@@ -274,6 +312,7 @@
 			for (i = 0; i < nx; ++i)
 				raw_xf.push ([u16 (), u16 ()]);
 
+			var env_chunk = null;		/* [新增] */
 			var need = (o + 3) & ~3;
 			for (i = 0; i < audio.length; ++i) {
 				var ai = audio[i];
@@ -297,6 +336,19 @@
 					st.beat_bpm = dv.getFloat32 (o + 4, true) || 120;
 				else if (mu[0] === 83 && mu[1] === 73 && mu[2] === 71 && mu[3] === 0)
 					st.beat_sig = (dv.getUint8 (o + 4) || 4) + '/' + (dv.getUint8 (o + 5) || 4);
+				else if (mu[0] === 69 && mu[1] === 78 && mu[2] === 86 && mu[3] === 0) {		/* [新增] ENV：片段波封 */
+					var env_len = dv.getUint32 (o + 4, true);
+					if (env_len > 16777216 || o + 8 + env_len > buf.byteLength) break;
+					try {
+						env_chunk = JSON.parse (dec.decode (new Uint8Array (buf, o + 8, env_len)));
+					}
+					catch (e) {
+						env_chunk = null;
+					}
+					o += 8 + env_len;
+					o = (o + 3) & ~3;
+					continue;
+				}
 				else if (mu[0] === 77 && mu[1] === 82 && mu[2] === 75 && mu[3] === 0) {
 					var ml = dv.getUint32 (o + 4, true);
 					if (ml > 65536 || o + 8 + ml > buf.byteLength) break;
@@ -324,6 +376,8 @@
 					out: rc.out,
 					fi: rc.fi || 0,
 					fo: rc.fo || 0,
+					env: envFrom ( env_chunk, i ),		/* [新增] */
+					env_off: !!(env_chunk && env_chunk[i] && env_chunk[i].o),
 					name: rc.name || audio[rc.audio].name,
 					buffer: audio[rc.audio].buffer
 				});

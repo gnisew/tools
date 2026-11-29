@@ -2220,9 +2220,11 @@ var WaveSurfer = function (_util$Observer) {
                         if (go)
                         {
                             setTimeout(function () {
+                                /* [修改] 附加後選取新接上去的片段：起點／終點要與標記（markers.js，time＝附加前長度、end＝總長）完全一致。
+                                 * 原本終點少 0.01 秒，點標記名稱時選取範圍會跟著變動。 */
                                 _this13.regions.add({
                                     start:old_duration,
-                                    end:_this13.getDuration () - 0.01,
+                                    end:_this13.getDuration (),
                                     id:'t'
                                 });
                             },48);
@@ -2432,6 +2434,11 @@ var WebAudio = function (_util$Observer) {
         _this.buffer = null;
         _this.gainNode1 = null;
         _this.gainNode2 = null;
+
+        /* [新增] 波封節點（envelope.js 控制）：analyser → envNode → splitter。
+         * envHook：播放／循環／變速時由波封模組重新排程音量曲線 */
+        _this.envNode = null;
+        _this.envHook = null;
         _this.splitterNode = null;
 
         _this.mergedPeaks = null;
@@ -2646,7 +2653,11 @@ var WebAudio = function (_util$Observer) {
 
             this.analyser.fftSize = 1024;
 
-            this.analyser.connect(this.splitterNode);
+            /* [修改] 原本 analyser 直接接 splitterNode；中間插入波封節點（預設增益 1，不影響原聲） */
+            this.envNode = this.ac.createGain ? this.ac.createGain () : this.ac.createGainNode ();
+            this.envNode.gain.value = 1;
+            this.analyser.connect(this.envNode);
+            this.envNode.connect(this.splitterNode);
 
         }
 
@@ -3260,6 +3271,7 @@ var WebAudio = function (_util$Observer) {
             this.disconnectSource();
             this.gainNode1.disconnect();
             this.gainNode2.disconnect();
+            this.envNode && this.envNode.disconnect();	/* [新增] */
             this.mergerNode.disconnect();
             this.splitterNode.disconnect();
 
@@ -3318,7 +3330,9 @@ var WebAudio = function (_util$Observer) {
                         this.buffer.sampleRate
                     );
 
-                    var offset = ((originalDuration / 1) * originalBuffer.sampleRate) >> 0;
+                    /* [修改] 以取樣點數當接合位置，不要用「秒數 × 取樣率」再取整數：
+                     * 浮點誤差會讓結果少 1 個取樣點，新片段就比標記／選取起點早一點點 */
+                    var offset = originalBuffer.length;
 
                     for (var i = 0; i < originalBuffer.numberOfChannels; ++i)
                     {
@@ -3458,6 +3472,9 @@ var WebAudio = function (_util$Observer) {
             } else if (this.source.playbackRate && this.source.playbackRate.setValueAtTime) {
                 this.source.playbackRate.setValueAtTime(this.playbackRate, this.ac.currentTime);
             }
+
+            /* [新增] 播放速度改變後，波封的時間對應要重算 */
+            this.envHook && this.envHook(this);
         }
 
     }, {
@@ -3546,6 +3563,8 @@ var WebAudio = function (_util$Observer) {
 
             this.setState(PLAYING);
 
+            this.envHook && this.envHook(this);	/* [新增] 通知波封模組重新排程 */
+
             this.fireEvent('play');
         }
 
@@ -3585,6 +3604,8 @@ var WebAudio = function (_util$Observer) {
             this.source.start(0, at);
 
             this.setState(PLAYING);
+
+            this.envHook && this.envHook(this);	/* [新增] */
 
             this.fireEvent('play');
         }
@@ -3635,4 +3656,5 @@ module.exports = exports['default'];
 
   });
 });
+
 
