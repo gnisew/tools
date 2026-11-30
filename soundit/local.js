@@ -518,8 +518,21 @@
 				});
 			}
 
+			/* [新增] 重新整理前在多軌模式、且有多軌自動儲存：交給多軌還原（直接回多軌），單軌不要搶著還原 */
 			function restore () {
 				if (w.location.href.indexOf ('local=') !== -1) { restored = true; return ; }
+				var m = app.multitrack;
+				if (m && m.WasInMultitrack && m.WasInMultitrack () && m.HasAutoSession) {
+					m.HasAutoSession ( function ( has ) {
+						if (has) restored = true;
+						else restoreSingle ();
+					});
+					return ;
+				}
+				restoreSingle ();
+			}
+
+			function restoreSingle () {
 
 				q.Init (function ( err ) {
 					if (err) { restored = true; return ; }
@@ -559,3 +572,5 @@
 	PKAudioEditor._deps.fls = SaveLocal;
 
 })( window, document, PKAudioEditor );
+
+

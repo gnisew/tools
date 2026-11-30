@@ -550,7 +550,7 @@
 	                if (loudness[0] < -100) loudness[0] = -100;
 	                loudness[1] = loudness[0];
 
-					audio_destination.getByteFrequencyData( wavesurfer.backend.FreqArr );
+					(wavesurfer.backend.freqAnalyser || audio_destination).getByteFrequencyData( wavesurfer.backend.FreqArr );	/* [修改] 改讀 4096 點的 freqAnalyser，與 FreqArr 長度一致 */
 
 					master.fireEvent ('DidAudioProcess',[-1, loudness, ts], wavesurfer.backend.FreqArr);
 
@@ -801,6 +801,18 @@
 				worker = new Worker('wav.js');
 			}
 
+			/* [新增] 重採樣 Worker 清單；取消匯出（DownloadFileCancel 會呼叫 worker.terminate）時一併終止，
+			 * 避免使用者取消後背景還在算 */
+			var rs_workers = [];
+			function killResample () {
+				for (var q = 0; q < rs_workers.length; ++q) { try { rs_workers[ q ].terminate (); } catch (e) {} }
+				rs_workers = [];
+			}
+			if (worker) {
+				var enc_terminate = worker.terminate;
+				worker.terminate = function () { killResample (); return enc_terminate.apply ( this, arguments ); };
+			}
+
 			var sample_rate = originalBuffer.sampleRate;
 
 			/* [新增] 匯出取樣率：opus 固定 48000；mp3 / aac 上限 48000；0 或未指定＝維持原檔 */
@@ -854,7 +866,11 @@
 
 			var wav_bits = format === 'wav' ? ((bit_depth / 1) || 16) : (web_fmt ? 32 : 16);
 			if (wav_bits !== 16 && wav_bits !== 24 && wav_bits !== 32) wav_bits = 16;
-			var wav_dither = format === 'wav' && wav_bits === 16 && !!dither;
+			/* [修改] 抖動：原本只有 WAV 16-bit 且勾選才啟用。現在 FLAC（本程式一律 16-bit）也自動套用；
+			 * mp3 / opus / aac 為有損編碼，不需要。把 FLAC_AUTO_DITHER 改成 false 可恢復舊行為 */
+			var FLAC_AUTO_DITHER = true;
+			var wav_dither = wav_bits === 16 && (format === 'wav' ? !!dither : format === 'flac' && FLAC_AUTO_DITHER);
+			var wav_dither24 = wav_bits === 24 && format === 'wav' && !!dither;	/* [新增] 24-bit WAV 勾選抖動時也套用 */
 			var ArrType = wav_bits === 32 ? Float32Array : wav_bits === 24 ? Int32Array : Int16Array;
 
 			var dataArrLeft = new ArrType(len);
@@ -864,18 +880,35 @@
 
 			function convert16 ( n ) {
 				 var v = n < 0 ? n * 32768 : n * 32767;
-				 return Math.max(-32768, Math.min(32767, v));
+				 return Math.max(-32768, Math.min(32767, Math.round (v)));	/* [修改] 加 Math.round：原本交給 Int16Array 往零截斷，會有偏差失真 */
 			}
+			/* [新增] xorshift32 亂數（固定種子）：比 Math.random 快，且同一個檔案每次匯出的結果完全相同 */
+			var dither_seed = 0x9E3779B9;
+			function rnd () {
+				dither_seed ^= dither_seed << 13;
+				dither_seed ^= dither_seed >>> 17;
+				dither_seed ^= dither_seed << 5;
+				return (dither_seed >>> 0) / 4294967296;
+			}
+			/* [修改] 原本 (Math.random () - Math.random ())；改用 rnd ()，並讓數位靜音（精確 0）維持 0，
+			 * 避免靜音段被加上 ±1 LSB 的雜訊、FLAC 也不會因此變大 */
 			function convert16dith ( n ) {
-				 var v = (n < 0 ? n * 32768 : n * 32767) + (Math.random () - Math.random ());
+				 if (n === 0) return 0;
+				 var v = (n < 0 ? n * 32768 : n * 32767) + (rnd () - rnd ());
 				 return Math.max(-32768, Math.min(32767, Math.round (v)));
 			}
 			function convert24 ( n ) {
 				 var v = n < 0 ? n * 8388608 : n * 8388607;
 				 return Math.max(-8388608, Math.min(8388607, Math.round (v)));
 			}
+			/* [新增] 24-bit TPDF 抖動（±1 LSB，約 -138 dBFS），精確 0 維持 0 */
+			function convert24dith ( n ) {
+				 if (n === 0) return 0;
+				 var v = (n < 0 ? n * 8388608 : n * 8388607) + (rnd () - rnd ());
+				 return Math.max(-8388608, Math.min(8388607, Math.round (v)));
+			}
 			var convert = wav_bits === 32 ? null :
-			              wav_bits === 24 ? convert24 :
+			              wav_bits === 24 ? (wav_dither24 ? convert24dith : convert24) :
 			              wav_dither ? convert16dith :
 			              convert16;
 			function progress ( val ) {
@@ -1031,8 +1064,37 @@
 				fillChunk ();
 			}
 
-			/* [新增] 取樣率轉換：用 OfflineAudioContext 逐聲道重新取樣後，再進入原本的轉檔流程 */
-			function resampleChannel ( arr ) {
+			/* [新增] 優先交給 resample-worker.js（背景執行緒）。回傳 Promise<Float32Array | null>；
+			 * Worker 建不起來、比例太怪、載入或執行出錯，一律回傳 null，由呼叫端走原本的主執行緒路徑。 */
+			function resampleInWorker ( part ) {
+				if (!window.Worker || location.protocol === 'file:') return Promise.resolve (null);
+				return new Promise (function ( ok ) {
+					var wk;
+					try { wk = new Worker ('resample-worker.js'); } catch (e) { ok (null); return ; }
+					rs_workers.push ( wk );
+					function done ( r ) {
+						var k = rs_workers.indexOf ( wk );
+						if (k >= 0) rs_workers.splice ( k, 1 );
+						try { wk.terminate (); } catch (e) {}
+						ok ( r );
+					}
+					wk.onmessage = function ( ev ) { done ( ev.data && ev.data.samples ? ev.data.samples : null ); };
+					wk.onerror = function () { done (null); };
+					/* 必須複製：part 是編輯器緩衝的一段，直接 transfer 會讓原音訊失效；
+					 * 也不能直接傳 view（結構化複製會把整個底層 ArrayBuffer 一起複製） */
+					var copy = part.slice ();
+					wk.postMessage ({ samples: copy, in_rate: sample_rate, out_rate: out_rate }, [ copy.buffer ]);
+				});
+			}
+
+			/* [修改] 原 resampleChannel 改名 resampleMain：主執行緒路徑（PKResample.sinc，退路 OfflineAudioContext） */
+			function resampleMain ( arr ) {
+				/* [新增] 優先用自己的多相 sinc（resample-sinc.js）；比例太怪（相位數 > 2048）才退回瀏覽器內建 */
+				if (window.PKResample) {
+					var job = PKResample.sinc ( arr.subarray (offset, offset + len), sample_rate, out_rate );
+					if (job) return job;
+				}
+				/* 以下維持原樣（退路） */
 				var Ctx = window.OfflineAudioContext || window.webkitOfflineAudioContext;
 				var new_len = Math.max (1, Math.round (len * out_rate / sample_rate));
 				var ctx = new Ctx (1, new_len, out_rate);
@@ -1047,9 +1109,17 @@
 				});
 			}
 
+			/* [新增] 先試 Worker，失敗再走主執行緒 */
+			function resampleChannel ( arr ) {
+				return resampleInWorker ( arr.subarray (offset, offset + len) ).then (function ( r ) {
+					return r || resampleMain ( arr );
+				});
+			}
+
 			function resampleAll () {
 				var jobs = [ resampleChannel ( data_left ) ];
-				if (data_right) jobs.push ( resampleChannel ( data_right ) );
+				/* [修改] data_right 與 data_left 是同一個陣列（單聲道轉立體聲）時只算一次、共用結果 */
+				if (data_right) jobs.push ( data_right === data_left ? jobs[0] : resampleChannel ( data_right ) );
 				if (mono_right) jobs.push ( resampleChannel ( mono_right ) );
 
 				return Promise.all ( jobs ).then (function ( r ) {
@@ -2412,5 +2482,3 @@
 
 	PKAE._deps.audioutils = AudioUtils;
 })( PKAudioEditor );
-
-

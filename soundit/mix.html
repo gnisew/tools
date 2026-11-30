@@ -82,6 +82,8 @@
 		var els = {};
 		var last = 0;
 
+		/* [新增] 文件語言跟著主視窗（和 index.html 一致，kasu → hak-TW） */
+		try { var _lg = host ().PKLocale.getLang (); d.documentElement.lang = _lg === 'kasu' ? 'hak-TW' : _lg; } catch (e) {}
 		d.getElementById ('d').textContent = L ('win.dock', 'DOCK');
 		var em0 = box.getElementsByClassName ('empty')[0];
 		if (em0) em0.textContent = L ('win.mixer', 'MULTITRACK MIXER');
@@ -90,8 +92,15 @@
 			d.getElementById ('d').textContent = L ('win.undock', 'UNDOCK');
 		}
 
+		/* [修改] host：主視窗已關閉或存取拋錯時回傳 null（原本直接回傳，關閉後各處會拋錯） */
 		function host () {
-			return iframe ? w.parent : w.opener;
+			try { var h = iframe ? w.parent : w.opener; return h && !h.closed ? h : null; }
+			catch (e) { return null; }
+		}
+		function H () { var h = host (); return h && h.PKAudioEditor ? h : null; }	/* [新增] */
+		function dockCall ( a, b, c ) {													/* [新增] */
+			var h = H ();
+			if (h) try { h.PKAudioEditor.ui.Dock (a, b, c); } catch (e) {}
 		}
 
 		/* 視窗文字走主視窗的 PKLocale；取不到就用英文 */
@@ -121,7 +130,7 @@
 		w.drag = function ( e ) {
 			e.preventDefault ();
 			e.stopPropagation ();
-			w.parent.PKAudioEditor.ui.Dock ('RequestDragI', 'mix', [e.screenX, e.screenY]);
+			dockCall ('RequestDragI', 'mix', [e.screenX, e.screenY]);
 			return false;
 		};
 
@@ -133,13 +142,14 @@
 				w.close && w.close ();
 				return ;
 			}
-			var frm = w.parent.document.getElementById ('pk_frmix');
+			var frm = null;
+			try { frm = w.parent.document.getElementById ('pk_frmix'); } catch (e) {}
 			var t = 1;
 			if (frm && frm.getBoundingClientRect) {
 				var r = frm.getBoundingClientRect ();
 				t = [(w.parent.screenLeft + r.left + 100) || 0, (w.parent.screenTop + r.top + 25) || 0];
 			}
-			w.parent.PKAudioEditor.ui.Dock ('RequestShowFreqAn', 'mix', [t, 0]);
+			dockCall ('RequestShowFreqAn', 'mix', [t, 0]);
 		};
 
 		function make ( t ) {
@@ -277,6 +287,14 @@
 			return (db > -0.05 ? '0.0' : db.toFixed (1)) + 'dB';
 		}
 
+		/* [新增] 電平條寬度：用 ResizeObserver 快取，不在每次繪製時讀 clientWidth（會強制重排） */
+		var mro = w.ResizeObserver ? new ResizeObserver (function ( list ) {
+			list.forEach (function ( en ) {
+				en.target._w = en.target.clientWidth;
+				en.target._e && (en.target._e.peak_shown = null);
+			});
+		}) : null;
+
 		function paint ( t ) {
 			var e = els[t.id];
 			if (!e) return ;
@@ -296,7 +314,9 @@
 			var pv = Math.round (e.peak_v * 100) / 100;
 			if (e.peak_shown !== pv) {
 				e.peak_shown = pv;
-				e.peak.style.transform = 'translateX(' + (pv * e.meter_box.clientWidth) + 'px)';
+				if (mro && !e.mro_on) { e.mro_on = 1; e.meter_box._e = e; mro.observe (e.meter_box); }
+				var mw = e.meter_box._w || (e.meter_box._w = e.meter_box.clientWidth);
+				e.peak.style.transform = 'translateX(' + (pv * mw) + 'px)';
 				e.peak.style.display = pv > 0.01 ? '' : 'none';
 			}
 			if (m >= 0.98) e.clip_until = now + 1500;
@@ -345,6 +365,7 @@
 			var next = list.map (function ( t ) { return t.id + ':' + t.name; }).join ('|');
 			if (next !== sig) {
 				sig = next;
+				mro && mro.disconnect ();	/* [新增] 重建前先斷開舊的觀察 */
 				build ( list );
 			}
 			for (var i = 0; i < list.length; ++i) paint ( list[i] );
@@ -354,9 +375,10 @@
 		function loop ( t ) {
 			raf = 0;
 			if (d.hidden) return ;
+			if (!H ()) return ;	/* [新增] 主視窗不在了：停止迴圈 */
 			if (t - last > 50) {
 				last = t;
-				update ();
+				try { update (); } catch (e) { console.error (e); return ; }	/* [新增] 例外時停止，不再每幀噴錯 */
 			}
 			raf = w.requestAnimationFrame ( loop );
 		}
@@ -381,6 +403,9 @@
 				if (ev.key === 'Enter') { ev.preventDefault (); ev.stopPropagation (); this.click (); }
 			});
 		});
+
+		/* [新增] 獨立視窗：主視窗關閉後自動收掉 */
+		if (!iframe) setInterval (function () { if (!H ()) try { w.close (); } catch (e) {} }, 1500);
 
 		w.addEventListener ('pagehide', function () {
 			w.destroy && w.destroy ( iframe );

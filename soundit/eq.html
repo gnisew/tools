@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
+	<meta charset="utf-8" />	<!-- [修改] 移到 <head> 最前面：規範要求 charset 必須在檔案前 1024 位元組內 -->
 	<script>
 		/* [新增] 在最外層（window、捕捉階段）一律擋掉瀏覽器原生右鍵選單。
 		 * 原因：這是獨立的 iframe／視窗文件，主視窗的 keys.js 管不到這裡，所以要自己擋。 */
@@ -93,7 +94,6 @@
 	.b #f:hover,.c #f{background:rgba(90,242,255,.55)}
 
 	</style>
-	<meta charset="utf-8" />
 </head>
 <body>
 	<canvas id="fr" width="600" height="188" style="width:100%;height:100%;display:block" aria-label="Frequency analyser"></canvas>
@@ -110,6 +110,16 @@
 		var w = window;
 		var iframe = location.href.indexOf('?iframe') === -1 ? 0 : 1;
 
+		/* [新增] 取得還活著的主視窗；主視窗關閉後存取會拋錯，這裡一律吞掉 */
+		function H () {
+			try { var h = iframe ? w.parent : w.opener; return h && !h.closed && h.PKAudioEditor ? h : null; }
+			catch (e) { return null; }
+		}
+		function dockCall ( a, b, c ) {
+			var h = H ();
+			if (h) try { h.PKAudioEditor.ui.Dock (a, b, c); } catch (e) {}
+		}
+
 		/* 視窗文字走主視窗的 PKLocale；取不到就用英文 */
 		function L ( key, fb ) {
 			try {
@@ -118,6 +128,8 @@
 				return s && s !== key ? s : fb;
 			} catch (e) { return fb; }
 		}
+		/* [新增] 文件語言跟著主視窗（和 index.html 一致，kasu → hak-TW），螢幕閱讀器才會用對的發音規則 */
+		try { var _lg = (iframe ? w.parent : w.opener).PKLocale.getLang (); d.documentElement.lang = _lg === 'kasu' ? 'hak-TW' : _lg; } catch (e) {}
 		d.getElementById ('ttl').textContent = L ('win.freq_analyser', 'FREQUENCY ANALYSER');
 		d.getElementById ('d').textContent = L ('win.dock', 'DOCK');
 
@@ -149,7 +161,7 @@
 			d.body.className = 'b';
 			d.getElementById ('d').textContent = L ('win.undock', 'UNDOCK');
 			w.remove = function () {
-				w.parent.PKAudioEditor.ui.Dock ('RequestShowFreqAn', 'eq', [1, 1]);
+				dockCall ('RequestShowFreqAn', 'eq', [1, 1]);
 			};
 		};
 
@@ -158,7 +170,7 @@
 			e.stopPropagation ();
 			e.returnValue = false;
 
-			w.parent.PKAudioEditor.ui.Dock ('RequestDragI', 'eq', [e.screenX, e.screenY]);
+			dockCall ('RequestDragI', 'eq', [e.screenX, e.screenY]);
 			return false;
 		};
 
@@ -169,12 +181,13 @@
 					return ;
 				}
 
-				w.opener.PKAudioEditor.ui.Dock ('RequestShowFreqAn', 'eq', [1, 1]);
+				dockCall ('RequestShowFreqAn', 'eq', [1, 1]);
 				w.close && w.close ();
 			}
 			else
 			{
-				var frm = w.parent.document.getElementById ('pk_fr' + 'eq');
+				var frm = null;
+				try { frm = w.parent.document.getElementById ('pk_fr' + 'eq'); } catch (e) {}
 				var t = 1;
 
 				if (frm && frm.getBoundingClientRect) {
@@ -183,7 +196,7 @@
 					t = [(w.parent.screenLeft + rect.left + 100)||0, (w.parent.screenTop + rect.top + 25)||0];
 				}
 
-				w.parent.PKAudioEditor.ui.Dock ('RequestShowFreqAn', 'eq', [t, 0]);
+				dockCall ('RequestShowFreqAn', 'eq', [t, 0]);
 			}
 		};
 
@@ -193,19 +206,63 @@
 				if (!w.opener || !w.opener.PKAudioEditor) return ;
 			}
 
-			var bufferLength = 240;
 			var value_changed = false;
 
-				/* [新增] 頻率刻度：長條是線性頻率，第 i 條 ＝ 第 2i 個 FFT 頻帶（每頻帶 sr/1024 Hz） */
-				[5000, 10000, 15000, 20000].forEach (function ( f ) {
-					var pct = f * 512 / sr / bufferLength * 100;
-					if (pct > 96) return ;
+			/* [新增] 獨立視窗：主視窗關閉後自動收掉 */
+			if (!iframe) setInterval (function () { if (!H ()) try { w.close (); } catch (e) {} }, 1500);
+
+				/* [修改] 頻率軸改成對數（人耳與混音習慣）：20 Hz ~ min(20 kHz, 取樣率/2）。
+				 * 原本是線性、固定 240 條、假設資料剛好 512 個頻帶；現在依資料實際長度換算，FFT 大小可任意調整。 */
+				var FMIN = 20, FMAX = Math.min (20000, sr / 2);
+				var LOGR = Math.log (FMAX / FMIN);
+				var BARS_MAX = 240;
+				function xOf ( f ) { return Math.log (f / FMIN) / LOGR; }	/* 0~1 */
+
+				/* [修改] 刻度：50、100、200、500、1k、2k、5k、10k、20k */
+				[50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000].forEach (function ( f ) {
+					var pct = xOf ( f ) * 100;
+					if (f > FMAX || pct > 97) return ;
 					var s = d.createElement ('span');
 					s.className = 'ax axx';
 					s.style.left = pct + '%';
-					s.textContent = (f / 1000) + 'k';
+					s.textContent = f >= 1000 ? (f / 1000) + 'k' : f;
 					d.body.appendChild (s);
 				});
+
+				/* [新增] 頻帶對應表：第 j 條對應頻率範圍 [lo, hi)（以「頻格」為單位），依 (資料長度, 條數) 快取 */
+				var map = null, map_key = '';
+				function buildMap ( N, W ) {
+					var nb = Math.max (32, Math.min (BARS_MAX, Math.floor (W / 3)));
+					var key = N + ':' + nb;
+					if (key === map_key) return map;
+					var bw = (sr / 2) / N;	/* 每個頻格的 Hz */
+					var lo = new Float32Array (nb), hi = new Float32Array (nb), ctr = new Float32Array (nb);
+					for (var j = 0; j < nb; ++j) {
+						var f0 = FMIN * Math.exp (LOGR * j / nb), f1 = FMIN * Math.exp (LOGR * (j + 1) / nb);
+						lo[j] = f0 / bw; hi[j] = f1 / bw; ctr[j] = Math.sqrt (f0 * f1);
+					}
+					map_key = key;
+					map = { nb: nb, lo: lo, hi: hi, ctr: ctr };
+					return map;
+				}
+				/* 低頻時一條比一個頻格還窄 → 線性內插；其餘取範圍內最大值 */
+				function barValue ( data, N, m, j ) {
+					var a = m.lo[j], b = m.hi[j];
+					if (b - a < 1) {
+						var pos = (a + b) / 2 - 0.5;
+						var i0 = Math.floor (pos), fr = pos - i0;
+						if (i0 < 0) { i0 = 0; fr = 0; }
+						var i1 = Math.min (N - 1, i0 + 1);
+						i0 = Math.min (N - 1, i0);
+						return (data[i0] || 0) * (1 - fr) + (data[i1] || 0) * fr;
+					}
+					var v = 0, e = Math.min (N - 1, Math.ceil (b) - 1);
+					for (var k = Math.max (0, Math.floor (a)); k <= e; ++k) if (data[k] > v) v = data[k];
+					return v;
+				}
+				function fmtHz ( f ) {
+					return f >= 1000 ? (+(f / 1000).toFixed (f >= 10000 ? 1 : 2)) + ' kHz' : Math.round (f) + ' Hz';
+				}
 
 			/* AnalyserNode 預設範圍 -100 ~ -30 dB（主程式沒改過），格線與數值讀出依此換算 */
 			var DB_MIN = -100, DB_RANGE = 70;
@@ -215,22 +272,28 @@
 			var LUT = [];
 			for (var c = 0; c < 256; ++c) LUT[c] = 'rgb(' + Math.min (255, c + 100) + ',50,50)';
 
-			var peaks = new Float32Array (bufferLength);
+			var peaks = new Float32Array (BARS_MAX);
+			/* [新增] 峰值保持線下降改依經過時間：原本每次繪製固定 -1.5，快慢取決於主視窗呼叫 update 的頻率。
+			 * 90／秒 ＝ 原本 60 次／秒時的速度，所以 60 fps 下手感不變 */
+			var PEAK_FALL = 90, last_t = 0;
 			var last_data = null;
 			var hover_x = -1;
 			var redraw_pending = false;
 
 			/* 高解析螢幕：以裝置像素繪製，畫面不再模糊（上限 2 倍，避免過度耗電） */
-			function fit () {
-				var W = w.innerWidth, H = w.innerHeight;
+			/* [修改] fit：結果快取，只在 resize 時重算（原本每幀都讀 innerWidth／devicePixelRatio） */
+			var view = null;
+			function fit ( force ) {
+				if (view && !force) return view;
+				var W = w.innerWidth, H_ = w.innerHeight;
 				var r = Math.min (w.devicePixelRatio || 1, 2);
-				var pw = Math.round (W * r), ph = Math.round (H * r);
+				var pw = Math.round (W * r), ph = Math.round (H_ * r);
 				if (canvas.width !== pw || canvas.height !== ph) {
 					canvas.width = pw;
 					canvas.height = ph;
 				}
 				ctx.setTransform (r, 0, 0, r, 0, 0);
-				return [W, H];
+				return view = [W, H_];
 			}
 
 			fit ();
@@ -259,18 +322,41 @@
 					ctx.fillText (GRID[g] + ' dB', 4, gy - 1);
 				}
 
-				var barWidth = WIDTH / bufferLength;
+				/* [修改] 對數頻率軸：每條取對應頻率範圍內的最大值 */
+				var N = data.length;
+				var m = buildMap ( N, WIDTH );
+				var nb = m.nb, barWidth = WIDTH / nb;
 				var x = 0;
 
-				for (var i = 0; i < bufferLength; i += 1) {
-					var v = data[i * 2] || 0;
+				/* [新增] 刻度垂直格線 */
+				ctx.strokeStyle = '#161616';
+				ctx.lineWidth = 1;
+				[100, 1000, 10000].forEach (function ( f ) {
+					if (f > FMAX) return ;
+					var gx = Math.round (xOf ( f ) * WIDTH) + 0.5;
+					ctx.beginPath ();
+					ctx.moveTo (gx, 0);
+					ctx.lineTo (gx, HEIGHT);
+					ctx.stroke ();
+				});
+
+				var vals = draw.vals || (draw.vals = new Float32Array (BARS_MAX));
+				var fall = 1.5;
+				if (!redraw) {
+					var now = w.performance && performance.now ? performance.now () : Date.now ();
+					fall = last_t ? Math.min (0.1, Math.max (0, (now - last_t) / 1000)) * PEAK_FALL : 1.5;	/* 超過 0.1 秒（分頁在背景）上限，避免一次掉光 */
+					last_t = now;
+				}
+				for (var i = 0; i < nb; i += 1) {
+					var v = barValue ( data, N, m, i );
+					vals[i] = v;
 					var h = ((v / 256) * HEIGHT) >> 0;
 
-					ctx.fillStyle = LUT[v > 255 ? 255 : v];
+					ctx.fillStyle = LUT[v > 255 ? 255 : v >> 0];
 					ctx.fillRect (x, HEIGHT - h, barWidth + 0.5, h);
 
 					/* 峰值保持：慢慢落下的小橫線 */
-					if (!redraw) peaks[i] = v >= peaks[i] ? v : Math.max (0, peaks[i] - 1.5);
+					if (!redraw) peaks[i] = v >= peaks[i] ? v : Math.max (0, peaks[i] - fall);	/* [修改] 原本固定 1.5 */
 					if (peaks[i] > 2) {
 						ctx.fillStyle = '#ffd6d6';
 						ctx.fillRect (x, HEIGHT - ((peaks[i] / 256) * HEIGHT) - 2, barWidth, 2);
@@ -278,17 +364,17 @@
 					x += barWidth;
 				}
 
-				/* 滑鼠指到的頻帶：顯示大約的 dB */
+				/* 滑鼠指到的頻帶：顯示頻率與大約的 dB */
 				if (hover_x >= 0 && hover_x < WIDTH) {
-					var bi = Math.min (bufferLength - 1, (hover_x / barWidth) >> 0);
-					var db = Math.round (DB_MIN + ((data[bi * 2] || 0) / 255) * DB_RANGE);
+					var bi = Math.min (nb - 1, (hover_x / barWidth) >> 0);
+					var db = Math.round (DB_MIN + (vals[bi] / 255) * DB_RANGE);
 					var lx = Math.round (bi * barWidth + barWidth / 2) + 0.5;
 					ctx.strokeStyle = 'rgba(255,255,255,.35)';
 					ctx.beginPath ();
 					ctx.moveTo (lx, 0);
 					ctx.lineTo (lx, HEIGHT);
 					ctx.stroke ();
-					var label = db + ' dB';
+					var label = fmtHz ( m.ctr[bi] ) + '  ' + db + ' dB';
 					ctx.font = '11px Arial';
 					ctx.textBaseline = 'top';
 					var tw = ctx.measureText (label).width;
@@ -309,6 +395,7 @@
 			w.update = function (freq_arr) {
 				if (!freq_arr) {
 					peaks.fill (0);
+					last_t = 0;	/* [新增] */
 					last_data = null;
 					ctx.clearRect (0, 0, w.innerWidth, w.innerHeight);
 				}
@@ -334,7 +421,7 @@
 			}
 			canvas.addEventListener ('mousemove', function ( e ) { hover_x = e.clientX; requestRedraw (); });
 			canvas.addEventListener ('mouseleave', function () { hover_x = -1; requestRedraw (); });
-			w.addEventListener ('resize', requestRedraw);
+			w.addEventListener ('resize', function () { view = null; requestRedraw (); });	/* [修改] 先讓 fit 快取失效 */
 
 			/* 空白鍵交給主視窗播放／暫停。keypress 已被瀏覽器標為過時，改用 keydown；
 			 * 用捕捉階段，避免焦點在 DOCK / X 按鈕上時被當成按下按鈕 */
@@ -352,10 +439,10 @@
 				last_press = e.timeStamp;
 
 				if (!iframe) {
-					w.opener && w.opener.PKAudioEditor.ui.Dock ('RequestKeyDown', 32);
+					w.opener && dockCall ('RequestKeyDown', 32);
 				}
 				else {
-					w.parent && w.parent.PKAudioEditor.ui.Dock ('RequestKeyDown', 32);
+					w.parent && dockCall ('RequestKeyDown', 32);
 				}
 			}, true);
 

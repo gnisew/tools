@@ -836,15 +836,22 @@
 			});
 		}
 
-		function decode ( ab, rate ) {
+		function decode ( ab, rate, url ) {
 			return new Promise ( function ( ok, bad ) {
 				var done = false;
 				function fin ( fn, v ) { if (!done) { done = true; fn ( v ); } }
+				/* [新增] 留一份原始檔位元組（decodeAudioData 會把 ab 清空），解碼成功後登記到緩衝（見 amss-format.js 的 audioSrc） */
+				var keep = null;
+				try { if (PKAE._deps.audioSrc && ab && ab.byteLength) keep = ab.slice (0); } catch (e) {}
+				function good ( b ) {
+					if (keep && !done) { try { PKAE._deps.audioSrc.set ( b, { bytes: keep, kind: 1, url: url || '' }); } catch (e) {} }	/* [修改] 從網址匯入的，順便記網址（精簡專案載入時可重新抓） */
+					fin ( ok, b );
+				}
 				try {
 					var p = decodeCtx ( rate ).decodeAudioData ( ab,
-						function ( b ) { fin ( ok, b ); },
+						good,
 						function () { fin ( bad, fail ('decode') ); });
-					if (p && p.then) p.then ( function ( b ) { fin ( ok, b ); }, function () { fin ( bad, fail ('decode') ); });
+					if (p && p.then) p.then ( good, function () { fin ( bad, fail ('decode') ); });
 				}
 				catch (e) { fin ( bad, fail ('decode') ); }
 			});
@@ -969,7 +976,7 @@
 						step ( i );	/* 讀完了：標籤從「下載中」改回「解碼中」 */
 						if (parts.length === 0 && !base && it.kind === 'file') { try { E.ID3 ( r.ab ); } catch (e) {} }	/* 第一個檔的標籤（附加時不動） */
 						if (!rate) rate = pickRate ( r.ab );	/* [新增] 還沒決定取樣率：這是第一個讀到的檔案 */
-						return decode ( r.ab, rate );
+						return decode ( r.ab, rate, it.kind === 'url' ? it.url : '' );
 					}).then ( function ( buf ) {
 						if (ctl.canceled || !buf) return ;
 						if (!buf.length) throw fail ('decode');
@@ -1109,3 +1116,5 @@
 	})();
 
 })( window, document, window.PKAudioEditor );
+
+

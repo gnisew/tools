@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
+	<meta charset="utf-8" />	<!-- [修改] 移到 <head> 最前面：規範要求 charset 必須在檔案前 1024 位元組內 -->
 	<script>
 		/* [新增] 在最外層（window、捕捉階段）一律擋掉瀏覽器原生右鍵選單。
 		 * 原因：這是獨立的 iframe／視窗文件，主視窗的 keys.js 管不到這裡，所以要自己擋。 */
@@ -94,7 +95,6 @@
 	.b #f:hover,.c #f{background:rgba(90,242,255,.55)}
 
 	</style>
-	<meta charset="utf-8" />
 </head>
 <body>
 	<canvas id="fr" width="600" height="188" style="width:100%;height:100%;display:block;cursor:pointer" aria-label="Spectrum analyser (click to pause)"></canvas>
@@ -111,6 +111,16 @@
 		var w = window;
 		var iframe = location.href.indexOf('?iframe') === -1 ? 0 : 1;
 
+		/* [新增] 取得還活著的主視窗；主視窗關閉後存取會拋錯，這裡一律吞掉 */
+		function H () {
+			try { var h = iframe ? w.parent : w.opener; return h && !h.closed && h.PKAudioEditor ? h : null; }
+			catch (e) { return null; }
+		}
+		function dockCall ( a, b, c ) {
+			var h = H ();
+			if (h) try { h.PKAudioEditor.ui.Dock (a, b, c); } catch (e) {}
+		}
+
 		/* 視窗文字走主視窗的 PKLocale；取不到就用英文 */
 		function L ( key, fb ) {
 			try {
@@ -119,6 +129,8 @@
 				return s && s !== key ? s : fb;
 			} catch (e) { return fb; }
 		}
+		/* [新增] 文件語言跟著主視窗（和 index.html 一致，kasu → hak-TW），螢幕閱讀器才會用對的發音規則 */
+		try { var _lg = (iframe ? w.parent : w.opener).PKLocale.getLang (); d.documentElement.lang = _lg === 'kasu' ? 'hak-TW' : _lg; } catch (e) {}
 		d.getElementById ('ttl').textContent = L ('win.spec_analyser', 'SPECTRUM ANALYSER');
 		d.getElementById ('d').textContent = L ('win.dock', 'DOCK');
 
@@ -149,7 +161,7 @@
 			d.body.className = 'b';
 			d.getElementById ('d').textContent = L ('win.undock', 'UNDOCK');
 			w.remove = function () {
-				w.parent.PKAudioEditor.ui.Dock ('RequestShowFreqAn', 'sp', [1, 1]);
+				dockCall ('RequestShowFreqAn', 'sp', [1, 1]);
 			};
 		};
 
@@ -157,7 +169,7 @@
 			e.preventDefault ();
 			e.stopPropagation ();
 
-			w.parent.PKAudioEditor.ui.Dock ('RequestDragI', 'sp', [e.screenX, e.screenY]);
+			dockCall ('RequestDragI', 'sp', [e.screenX, e.screenY]);
 		};
 
 		w.dock = function () {
@@ -167,12 +179,13 @@
 					return ;
 				}
 
-				w.opener.PKAudioEditor.ui.Dock ('RequestShowFreqAn', 'sp', [1, 1]);
+				dockCall ('RequestShowFreqAn', 'sp', [1, 1]);
 				w.close && w.close ();
 			}
 			else
 			{
-				var frm = w.parent.document.getElementById ('pk_fr' + 'sp');
+				var frm = null;
+				try { frm = w.parent.document.getElementById ('pk_fr' + 'sp'); } catch (e) {}
 				var t = 1;
 
 				if (frm && frm.getBoundingClientRect) {
@@ -180,7 +193,7 @@
 					t = [(w.parent.screenLeft + rect.left + 100)||0, (w.parent.screenTop + rect.top + 25)||0];
 				}
 
-				w.parent.PKAudioEditor.ui.Dock ('RequestShowFreqAn', 'sp', [t, 0]);
+				dockCall ('RequestShowFreqAn', 'sp', [t, 0]);
 			}
 		};
 
@@ -227,19 +240,77 @@
 
 			var value_changed = false;
 
-				/* [新增] 頻率刻度（縱軸：下低上高，最上面是 sr/2） */
-				[2000, 5000, 10000, 15000].forEach (function ( f ) {
-					var pct = (1 - f / (sr / 2)) * 100;
-					if (pct < 20) return ;
-					var s = d.createElement ('span');
-					s.className = 'ax axy';
-					s.style.top = pct + '%';
-					s.textContent = (f / 1000) + 'k';
-					d.body.appendChild (s);
-				});
+			/* [新增] 獨立視窗：主視窗關閉後自動收掉 */
+			if (!iframe) setInterval (function () { if (!H ()) try { w.close (); } catch (e) {} }, 1500);
+
+				/* [修改] 縱軸改成對數（預設）：50 Hz ~ 取樣率/2，低頻（語音基頻、共振峰）佔較多版面；
+				 * 雙擊畫面可切回線性，選擇存在 localStorage。原本固定線性、假設資料剛好 512 個頻帶。 */
+				var FMAX_S = sr / 2, FMIN_S = 50;
+				var log_scale = true;
+				try { log_scale = w.localStorage.getItem ('pk_sp_scale') !== 'lin'; } catch (e) {}
+				function fOf ( frac ) {	/* 0（底）~1（頂）→ Hz */
+					return log_scale ? FMIN_S * Math.pow (FMAX_S / FMIN_S, frac) : frac * FMAX_S;
+				}
+				function fracOf ( f ) {
+					return log_scale ? Math.log (f / FMIN_S) / Math.log (FMAX_S / FMIN_S) : f / FMAX_S;
+				}
+				function buildTicks () {
+					var old = d.querySelectorAll ('.ax');
+					for (var i = 0; i < old.length; ++i) old[i].parentNode.removeChild (old[i]);
+					(log_scale ? [100, 200, 500, 1000, 2000, 5000, 10000, 20000] : [2000, 5000, 10000, 15000]).forEach (function ( f ) {
+						var pct = (1 - fracOf ( f )) * 100;
+						if (f >= FMAX_S * 0.98 || pct < 6 || pct > 96) return ;
+						var s = d.createElement ('span');
+						s.className = 'ax axy';
+						s.style.top = pct + '%';
+						s.textContent = f >= 1000 ? (f / 1000) + 'k' : f;
+						d.body.appendChild (s);
+					});
+				}
+				buildTicks ();
+
+				/* [新增] 像素列 → 頻格範圍對應表，依 (資料長度, 高度, 刻度) 快取 */
+				var rmap = null, rkey = '';
+				function rowMap ( N, H ) {
+					var key = N + ':' + H + ':' + (log_scale ? 1 : 0);
+					if (key === rkey) return rmap;
+					var bw = (sr / 2) / N;
+					var lo = new Float32Array (H), hi = new Float32Array (H);
+					for (var y = 0; y < H; ++y) {
+						lo[y] = fOf ( 1 - (y + 1) / H ) / bw;
+						hi[y] = fOf ( 1 - y / H ) / bw;
+					}
+					rkey = key;
+					rmap = { lo: lo, hi: hi };
+					return rmap;
+				}
+				/* 一列比一個頻格還窄 → 線性內插；其餘取範圍內最大值（避免高頻區閃爍） */
+				function rowValue ( data, N, a, b ) {
+					if (b - a < 1) {
+						var pos = (a + b) / 2 - 0.5;
+						var i0 = Math.floor (pos), fr = pos - i0;
+						if (i0 < 0) { i0 = 0; fr = 0; }
+						var i1 = Math.min (N - 1, i0 + 1);
+						i0 = Math.min (N - 1, i0);
+						return (data[i0] || 0) * (1 - fr) + (data[i1] || 0) * fr;
+					}
+					var v = 0, e = Math.min (N - 1, Math.ceil (b) - 1);
+					for (var k = Math.max (0, Math.floor (a)); k <= e; ++k) if (data[k] > v) v = data[k];
+					return v;
+				}
 			var paused = false;
 			var speed_css = 3; /* 每幀往左捲動的 CSS 像素 */
 			var ttl = d.getElementById ('ttl');
+
+			/* [新增] 環形緩衝：每幀只往 ring 寫新的一欄，再以兩段貼到畫面。
+			 * 不再「畫布自己複製自己」（部分瀏覽器會造成 GPU 回讀、效能差） */
+			var ring = d.createElement ('canvas'), rctx = ring.getContext ('2d');
+			var wp = 0, RW = 0;	/* 下一欄寫入位置、環形緩衝寬度（speed 的整數倍且 ≥ 畫面寬） */
+			function clearAll () {
+				ctx.clearRect (0, 0, canvas.width, canvas.height);
+				rctx.clearRect (0, 0, ring.width, ring.height);
+				wp = 0;
+			}
 
 			/* 以裝置像素繪製（上限 2 倍）。尺寸改變時畫布會被清空，與原本行為相同 */
 			function size () {
@@ -249,36 +320,41 @@
 					canvas.width = pw;
 					canvas.height = ph;
 				}
+				var speed = Math.max (1, Math.round (speed_css * r));
+				var rw = Math.ceil (pw / speed) * speed;
+				if (ring.width !== rw || ring.height !== ph) {
+					ring.width = rw;
+					ring.height = ph;
+					RW = rw;
+					wp = 0;
+				}
 				return r;
 			}
 
 			size ();
-			ctx.clearRect (0, 0, canvas.width, canvas.height);
+			clearAll ();
 
 			function draw ( data ) {
 				var r = size ();
 				var WIDTH = canvas.width, HEIGHT = canvas.height;
 				var speed = Math.max (1, Math.round (speed_css * r));
-				var n = data.length;
-				if (!n) { value_changed = false; return ; }
+				var N = data.length;
+				if (!N) { value_changed = false; return ; }
 
-				/* 直接把畫布自己往左平移，不用再多配一張暫存畫布（省一次整張複製） */
-				ctx.globalCompositeOperation = 'copy';
-				ctx.drawImage (canvas, speed, 0, WIDTH - speed, HEIGHT, 0, 0, WIDTH - speed, HEIGHT);
-				ctx.globalCompositeOperation = 'source-over';
-
-				/* 右側新的一欄：每個頻帶填滿自己的高度，不留縫（低頻在下） */
-				var x = WIDTH - speed;
-				var bottom = HEIGHT;
-				for (var i = 0; i < n; ++i) {
-					var top = HEIGHT - Math.round ((i + 1) * HEIGHT / n);
-					if (bottom > top) {
-						var v = data[i];
-						ctx.fillStyle = LUT[v > 255 ? 255 : v > 0 ? v : 0];
-						ctx.fillRect (x, top, speed, bottom - top);
-					}
-					bottom = top;
+				/* [刪除] globalCompositeOperation = 'copy' + drawImage (canvas 自己, ...) 的自我複製
+				 * [新增] 新的一欄寫進環形緩衝，再把緩衝以兩段貼到畫面（最新的在右邊） */
+				var m = rowMap ( N, HEIGHT );
+				for (var y = 0; y < HEIGHT; ++y) {
+					var v = rowValue ( data, N, m.lo[y], m.hi[y] );
+					rctx.fillStyle = LUT[v > 255 ? 255 : v > 0 ? v >> 0 : 0];
+					rctx.fillRect (wp, y, speed, 1);
 				}
+				wp = (wp + speed) % RW;
+
+				var off = RW - WIDTH;
+				ctx.clearRect (0, 0, WIDTH, HEIGHT);
+				if (RW - wp > 0) ctx.drawImage (ring, wp, 0, RW - wp, HEIGHT, -off, 0, RW - wp, HEIGHT);
+				if (wp > 0)      ctx.drawImage (ring, 0, 0, wp, HEIGHT, RW - wp - off, 0, wp, HEIGHT);
 
 				value_changed = false;
 			};
@@ -291,7 +367,7 @@
 
 			w.update = function (freq_arr) {
 				if (!freq_arr)
-					ctx.clearRect (0, 0, canvas.width, canvas.height);
+					clearAll ();
 				else {
 					if (paused || value_changed) return ;
 					hint.className = 'off';
@@ -310,6 +386,20 @@
 				ttl.style.opacity = paused ? '1' : '';
 			});
 
+			/* [新增] 雙擊切換對數／線性縱軸（兩次單擊的「暫停／繼續」會互相抵消） */
+			canvas.addEventListener ('dblclick', function () {
+				log_scale = !log_scale;
+				try { w.localStorage.setItem ('pk_sp_scale', log_scale ? 'log' : 'lin'); } catch (e) {}
+				buildTicks ();
+				clearAll ();
+				ttl.textContent = log_scale ? 'LOG' : 'LINEAR';
+				ttl.style.opacity = '1';
+				setTimeout (function () {
+					ttl.textContent = paused ? 'PAUSED' : L ('win.spec_analyser', 'SPECTRUM ANALYSER');
+					ttl.style.opacity = paused ? '1' : '';
+				}, 1200);
+			});
+
 			var last_press = 0;
 			document.addEventListener ('keydown', function ( e ) {
 				if ((e.keyCode || e.which) !== 32) return ;
@@ -324,10 +414,10 @@
 				last_press = e.timeStamp;
 
 				if (!iframe) {
-					w.opener && w.opener.PKAudioEditor.ui.Dock ('RequestKeyDown', 32);
+					w.opener && dockCall ('RequestKeyDown', 32);
 				}
 				else {
-					w.parent && w.parent.PKAudioEditor.ui.Dock ('RequestKeyDown', 32);
+					w.parent && dockCall ('RequestKeyDown', 32);
 				}
 			}, true);
 

@@ -110,9 +110,69 @@
 		var t = PKLocale.t;
 		var AS = PKAE._deps.autosplit;	/* [新增] 自動分割（autosplit.js），沒載入時維持原本只能依標記分割 */
 		function K ( id ) { var s = PKAE._deps.shortcuts; return s ? ' ' + s.hint ( id ) : ''; }
+
+		/* [新增] 目前有沒有內容（多軌有片段，或單軌已載入音訊） */
+		function hasContent () {
+			var mt = app.multitrack;
+			if (mt && mt.HasClips && mt.HasClips ()) return true;
+			return !!(app.engine && app.engine.is_ready);
+		}
+		/* [新增] 儲存專案用的預設檔名 */
+		function projName () {
+			var n = (app.engine && app.engine.file_name) || '';
+			return n || 'soundit-project';
+		}
+		/* [修改] 先跳出選項視窗：完整專案（音訊放在檔案裡）或精簡專案（只存編輯資料，音訊連結原始檔）；
+		 * 沒有可存的內容、或精簡專案模組沒載入時，維持原本的直接儲存 */
+		function saveProject ( cb ) {
+			var mt = app.multitrack;
+			if (!mt || !mt.SaveProject) { cb && cb ( false ); return false; }
+			var PL = PKAE._deps.projectLink, info = PL && PL.saveDialog && mt.AnalyzeSave ? mt.AnalyzeSave () : null;
+			if (!info) return !!mt.SaveProject ( projName (), cb );
+			PL.saveDialog ( app, projName (), info, function ( name, lean, done ) { mt.SaveProject ( name, done, { lean: lean }); }, cb );
+			return true;
+		}
+		/* [新增] 新增專案：有內容就先問要不要儲存；清空與重新載入由 multitrack.js 的 NewProject 負責 */
+		function newProject () {
+			var mt = app.multitrack;
+			if (!mt || !mt.NewProject) return ;
+			app.fireEvent ('RequestPause');
+			if (!hasContent ()) { mt.NewProject (); return ; }
+			new PKSimpleModal ({
+				title: LT ('新增專案', 'New Project'),
+				ondestroy: function () { app.ui.InteractionHandler.on = false; app.ui.KeyHandler.removeCallback ('modalTempNew'); },
+				buttons: [
+					{
+						title: LT ('先儲存專案再新增', 'Save project, then new'), clss: 'pk_modal_a_accpt',
+						callback: function ( q ) {
+							/* 儲存是非同步的（要先編 FLAC）：存好、下載開始之後才清空 */
+							if (!saveProject ( function ( ok ) { if (ok) setTimeout (function () { mt.NewProject (); }, 800); })) return ;
+							q.Destroy ();
+						}
+					},
+					{ title: LT ('直接新增（不儲存）', 'New without saving'), callback: function ( q ) { q.Destroy (); mt.NewProject (); } }
+				],
+				body: '<p>' + LT ('目前的內容（音訊、片段、標記、復原紀錄）會被清空，並回到空白專案。要先儲存嗎？',
+					'The current content (audio, clips, markers, undo history) will be cleared and you will start an empty project. Save first?') + '</p>',
+				setup: function ( q ) {
+					app.ui.InteractionHandler.checkAndSet ('modal');
+					app.ui.KeyHandler.addCallback ('modalTempNew', function () { q.Destroy (); }, [27]);
+				}
+			}).Show ();
+		}
+		/* [新增] 有音訊（單軌已載入或多軌有片段）才能用的項目 */
+		function readySetup ( obj ) {
+			function sync () { if (hasContent ()) obj.classList.remove ('pk_inact'); else obj.classList.add ('pk_inact'); }
+			app.listenFor ('DidUnloadFile', sync);
+			app.listenFor ('DidLoadFile', sync);
+			app.listenFor ('DidUpdateMultitrack', sync);
+			sync ();
+		}
 		return {
 			name: t('menu.file'),
 			children : [
+				{ name: LT ('新增專案…', 'New Project…'), action: newProject },
+				{ name: '---' },
 				{ name: t('load.computer') + K ('open'), type: 'file', action: function () { app.fireEvent ('RequestLoadLocalFile'); } },
 				{
 					name: t('load.url'),
@@ -376,7 +436,15 @@
 									}
 									var dither_chk = document.getElementById ('wav-dither');
 									var dither = !!(dither_chk && dither_chk.checked);
-									if (format === 'amss') { var mt = activeMultitrackFor ( app ); if (mt) mt.ExportSession ( value ); q.Destroy (); return ; }
+									if (format === 'amss') {
+										var mt = activeMultitrackFor ( app );
+										/* [修改] 同樣先跳出「完整／精簡專案」選項視窗 */
+										var PLx = PKAE._deps.projectLink, infox = mt && PLx && PLx.saveDialog && mt.AnalyzeSave ? mt.AnalyzeSave () : null;
+										if (mt && infox) PLx.saveDialog ( app, value, infox, function ( nm, lean, done ) { mt.ExportSession ( nm, done, { lean: lean }); });
+										else if (mt) mt.ExportSession ( value );
+										q.Destroy ();
+										return ;
+									}
 									if (format == 'flac') kbps = document.getElementById('flac-comp').value / 1;
 									/* [新增] mp3 位元率改由下拉選單讀取（原本的 rdslnc 單選已移除） */
 									if (format === 'mp3') kbps = document.getElementById('exp-mp3br').value / 1;
@@ -517,7 +585,8 @@
 									var wavconf = document.getElementById('frmtex-wav');
 									var ditherWrap = document.getElementById('wav-dither-wrap');
 									var amss = q.el_body.getElementsByClassName ('pk_amss');
-									function setDitherFor ( bits ) { var on = bits === 16; document.getElementById('wav-dither').disabled = !on; ditherWrap.classList.toggle ('pk_inact', !on); }
+									function setDitherFor ( bits ) { var on = bits === 16 || bits === 24;	/* [修改] 24-bit 也可勾選抖動；32-bit 浮點不需要，維持停用 */
+										document.getElementById('wav-dither').disabled = !on; ditherWrap.classList.toggle ('pk_inact', !on); }
 									var splitchk = document.getElementById ('ksplit');
 									/* [新增] 「只匯出勾選段落」：清單有勾選且分割方式為「依現有標記」時才能用 */
 									var ckbox = document.getElementById ('ksplit-ck'), cklbl = document.getElementById ('ksplit-cklbl'), spm = document.getElementById ('ksplitmode');
@@ -586,6 +655,32 @@
 						app.listenFor ('DidUpdateMultitrack', setExportReady);
 						setExportReady ();
 					}
+				},
+				/* [新增] 儲存專案（.amss：音訊、片段、標記、拍號…）。單軌會包成 1 軌的專案；匯出標記沿用標記清單的格式（Audacity／CSV／CUE／YouTube） */
+				{
+					name: LT ('儲存專案（.amss，含標記）…', 'Save Project (.amss, with markers)…'),
+					clss: 'pk_inact',
+					action: function () { saveProject (); },
+					setup: readySetup
+				},
+				/* [新增] 精簡專案載入後，找不到原檔的素材：開啟「缺少的素材」視窗（沒有缺檔時停用） */
+				{
+					name: LT ('連結缺少的素材…', 'Link Missing Media…'),
+					clss: 'pk_inact',
+					action: function () { var PL = PKAE._deps.projectLink; if (PL && PL.open) PL.open ( app ); },
+					setup: function ( obj ) {
+						function sync () { var mt = app.multitrack; if (mt && mt.GetMissing && mt.GetMissing ().length) obj.classList.remove ('pk_inact'); else obj.classList.add ('pk_inact'); }
+						app.listenFor ('DidUnloadFile', sync);
+						app.listenFor ('DidLoadFile', sync);
+						app.listenFor ('DidUpdateMultitrack', sync);
+						sync ();
+					}
+				},
+				{
+					name: LT ('匯出標記…', 'Export Markers…'),
+					clss: 'pk_inact',
+					action: function () { var P = PKAE._deps.mrkpanel; if (P && P.exportUi) P.exportUi (); },
+					setup: readySetup
 				},
 				/* [新增] 批次處理：多個檔案套用同一套處理流程後一次匯出（batch.js）。不需要先開啟檔案 */
 				{

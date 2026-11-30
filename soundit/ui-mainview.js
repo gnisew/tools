@@ -224,23 +224,46 @@ var activeMultitrackFor = h.activeMultitrackFor;
 		btn_zoom_wheel.className = 'pk_btn pk_zoom_wheel';
 		btn_zoom_wheel.innerHTML = '&#x21C6;<span></span>';
 		btn_zoom_wheel.setAttribute ('tabIndex', -1);
+		/* [新增] 多軌模式時，滾輪有三種模式可循環：⇅ 上下滾動（預設）→ ⇆ 左右滾動 → ⊕ 縮放；Shift 對調 */
+		function mtWheel () {
+			var m = app.multitrack;
+			return (m && m.IsOn && m.IsOn () && m.GetWheel && m.CycleWheel) ? m : null;
+		}
 		function wheelBtnSync () {
+			var mt = mtWheel ();
 			var on = !!app.wheelSwap, en = false;
 			try { en = PKLocale.getLang () === 'en'; } catch (e) {}
 			var tip = en
 				? (on ? 'Wheel: pan · Shift+wheel: zoom (click to switch)' : 'Wheel: zoom · Shift+wheel: pan (click to switch)')
 				: (on ? '滾輪：左右移動 ・ Shift＋滾輪：縮放（點擊切換）' : '滾輪：縮放 ・ Shift＋滾輪：左右移動（點擊切換）');
+			var face = '\u21C6';
+			if (mt) {
+				var mode = mt.GetWheel ();
+				on = mode !== 'v';
+				face = mode === 'h' ? '\u21C6' : (mode === 'z' ? '\u2295' : '\u21C5');
+				tip = en
+					? (mode === 'h' ? 'Wheel: scroll left/right · Shift+wheel: up/down (click to switch)'
+						: (mode === 'z' ? 'Wheel: zoom · Shift+wheel: scroll left/right (click to switch)'
+							: 'Wheel: scroll up/down · Shift+wheel: left/right (click to switch)'))
+					: (mode === 'h' ? '滾輪：左右滾動 ・ Shift＋滾輪：上下滾動（點擊切換）'
+						: (mode === 'z' ? '滾輪：縮放 ・ Shift＋滾輪：左右滾動（點擊切換）'
+							: '滾輪：上下滾動 ・ Shift＋滾輪：左右滾動（點擊切換）'));
+			}
+			if (btn_zoom_wheel.firstChild) btn_zoom_wheel.firstChild.nodeValue = face;
 			btn_zoom_wheel.classList.toggle ('on', on);
 			btn_zoom_wheel.setAttribute ('aria-pressed', on ? 'true' : 'false');
 			btn_zoom_wheel.setAttribute ('aria-label', tip);
 			btn_zoom_wheel.firstElementChild.textContent = tip;
 		}
 		btn_zoom_wheel.onclick = function () {
-			app.setWheelSwap ( !app.wheelSwap );
+			var mt = mtWheel ();
+			if (mt) mt.CycleWheel ();		// [修改] 多軌：循環三種模式
+			else app.setWheelSwap ( !app.wheelSwap );
 			wheelBtnSync ();
 			this.blur();
 		};
 		wheelBtnSync ();
+		UI.listenFor ('DidMtWheel', wheelBtnSync);		// [新增] 多軌開關或滾輪模式改變時更新按鈕
 
 		UI.KeyHandler.addCallback ('Key0', function ( key ) {
 			if (UI.InteractionHandler.on) return ;
@@ -790,5 +813,4 @@ PKAE._deps._makeUIMainView = _makeUIMainView;
 	PKAE._deps._makeMobileScroll = _makeMobileScroll;
 
 })( window, document, PKAudioEditor );
-
 

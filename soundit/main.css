@@ -119,7 +119,7 @@ a{
 .pk_hdr .pk_btn .pk_menu{
 	position:absolute;top:24px;left:-2px;
 	min-width:200px;min-height:20px;
-	max-height:calc(100vh - 38px);overflow-x:hidden;overflow-y:auto;
+	max-height:calc(100vh - 38px);max-height:calc(100dvh - 38px);overflow-x:hidden;overflow-y:auto;	/* [修改] 加 dvh：手機網址列收放時 100vh 偏高，選單底部會被切掉 */
 	padding:var(--s1) 0;
 	background:var(--bg-2);
 	border:1px solid var(--bd);border-radius:var(--r-md);
@@ -673,6 +673,9 @@ a{
 	cursor:grab;
 	z-index:7;
 }
+/* [新增] 波封編輯模式：正在編輯的片段（被選取者）加亮黃框與光暈，其他片段變淡，一眼看出編輯哪裡 */
+.pk_mt_envedit .pk_mt_clip:not(.pk_mt_clip_sel){opacity:.5}
+.pk_mt_envedit .pk_mt_clip.pk_mt_clip_sel{border-color:#ffd646;box-shadow:0 0 0 1px #ffd646,0 0 10px rgba(255,214,70,.55)}
 .pk_mt_clip.pk_drag{cursor:grabbing;z-index:8;box-shadow:0 0 8px rgba(153,194,198,.45)}
 .pk_mt_clip.pk_mt_clip_muted{opacity:.58}
 .pk_mt_clip canvas{display:block;width:100%;height:calc(100% - 8px)}
@@ -811,6 +814,26 @@ a{
 /* [新增] 滾輪模式切換鈕：開啟（滾輪＝左右移動）時反白；手機沒有滾輪就不顯示 */
 .pk_zoombtn .pk_zoom_wheel.on{background:var(--ac);color:var(--bg-0)}
 .pk_mob .pk_zoom_wheel{display:none}
+/* [新增] 多軌：手型／選取 切換鈕（只在多軌模式顯示；選取模式時反白）與游標 */
+.pk_zoombtn .pk_mt_tool{display:none}
+.pk_mt_on .pk_zoombtn .pk_mt_tool{display:inline-block}
+.pk_zoombtn .pk_mt_tool.on{background:var(--ac);color:var(--bg-0)}
+.pk_mt_on .pk_mt_main{cursor:grab}
+.pk_mt_on.pk_mt_tool_sel .pk_mt_main,
+.pk_mt_on.pk_mt_tool_sel .pk_mt_clip{cursor:crosshair}
+/* [新增] 選取範圍的色塊：原本的 .pk_mt_region（z-index:2）會被選取中的 clip（z-index:7）蓋住，
+ * 所以色塊改由 .pk_mt_region_vis 畫在 clip 之上（不攔截滑鼠），.pk_mt_region 只負責接收操作 */
+.pk_mt_region.wavesurfer-region,
+[data-theme="light"] .pk_mt_region.wavesurfer-region{background:none!important;box-shadow:none;mix-blend-mode:normal}
+.pk_mt_region_vis{
+	display:none;position:absolute;top:24px;pointer-events:none;z-index:8;
+	background:linear-gradient(120deg,rgba(90,242,255,.32),rgba(245,87,210,.28));
+	mix-blend-mode:screen;box-shadow:inset 0 0 0 1px rgba(255,255,255,.15);
+}
+[data-theme="light"] .pk_mt_region_vis{
+	background:linear-gradient(120deg,rgba(0,127,140,.26),rgba(190,60,160,.18));
+	mix-blend-mode:multiply;box-shadow:inset 0 0 0 1px rgba(0,110,120,.5);
+}
 .pk_mob .pk_zoom_in_v,
 .pk_mob .pk_zoom_out_v{display:none}
 
@@ -2003,7 +2026,7 @@ html[data-theme="light"]{color-scheme:light}
  * - 箭頭維持朝右，不像手風琴那樣展開時轉向下 */
 .pk_app:not(.pk_mob) .pk_hdr .pk_btn .pk_menu .pk_menu_el .pk_menu{
 	position:fixed;z-index:8;
-	min-width:200px;max-height:calc(100vh - 16px);overflow-x:hidden;overflow-y:auto;
+	min-width:200px;max-height:calc(100vh - 16px);max-height:calc(100dvh - 16px);overflow-x:hidden;overflow-y:auto;	/* [修改] 加 dvh */
 	margin:0;padding:6px 0;
 	background:var(--bg-2);
 	border-radius:var(--r-lg);

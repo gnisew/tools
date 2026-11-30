@@ -173,11 +173,17 @@
 	function denoiseChannel ( arr ) {
 		var M = w.Module, n = arr.length, raw = typeof wasm_rnnDenoise_rawmem === 'function' ? wasm_rnnDenoise_rawmem : null;
 		if (!raw || !M._free) return new Float32Array ( w.wasm_denoise_stream_perf ( arr ) );
-		var ptr = M._malloc ( n * 4 );
-		new Float32Array ( w.wasmMemory.buffer, ptr, n ).set ( arr );
-		var outp = raw ( ptr, 44100, 1, n );
-		var res = new Float32Array ( w.wasmMemory.buffer, outp, n ).slice ();	/* 先取結果；記憶體可能在呼叫中成長，所以呼叫後才取 buffer */
+		/* [修改] 延遲補償：wasm 輸出延遲約 10 ms（44.1k 為 440 點）；尾端補零、丟掉開頭多出的點，
+		 * 輸出才會與輸入逐點對齊（否則下面「乾濕比例」混合時，乾聲與濕聲差 10 ms 會有梳狀濾波） */
+		var lat = 440;
+		var ptr = M._malloc ( (n + lat) * 4 );
+		var inv = new Float32Array ( w.wasmMemory.buffer, ptr, n + lat );
+		inv.set ( arr ); inv.fill ( 0, n );
+		var outp = raw ( ptr, 44100, 1, n + lat );
+		var res = new Float32Array ( w.wasmMemory.buffer, outp + lat * 4, n ).slice ();	/* 先取結果；記憶體可能在呼叫中成長，所以呼叫後才取 buffer */
 		M._free ( ptr );
+		/* [新增] 釋放 wasm 的輸出緩衝（原本只釋放輸入，輸出每處理一個聲道就多留一份；實測釋放後記憶體持平、結果相同） */
+		if (typeof wasm_freeBuffer === 'function') wasm_freeBuffer ();
 		return res;
 	}
 

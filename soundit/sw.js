@@ -15,7 +15,15 @@
 /* [修改] v48 → v49：波封重新整理後可還原（envelope-ui.js 新增 serialize／restore／stage、engine.js LoadDB 還原波封、local.js 記住波封與草稿存波封）。 */
 /* [修改] v49 → v50：波封階段 2：多軌片段波封（multitrack.js、amss-format.js、main.css、語系檔）。 */
 /* [修改] v50 → v51：單軌波封第一次點放頭尾錨點；多軌改用同一個波封工具列（envelope-ui.js、multitrack.js）。 */
-const CACHE_NAME = 'soundit-v51';
+/* [修改] v51 → v52：多軌波形不模糊、Alt+滾輪垂直縮放、重新整理後直接回多軌（multitrack.js、local.js）。 */
+/* [修改] v54 → v55：精簡專案＋缺檔連結視窗（新增 project-link.js；amss-format.js、multitrack.js、state.js、ui-menu-file.js、import-queue.js 同步更新）。flac.js、libflac 須在快取清單內（專案存檔用）。 */
+/* [修改] v55 → v56：降噪改在背景執行（新增 denoise-worker.js；engine.js、batch.js 同步更新）、復原堆疊記憶體上限（state.js）、FLAC 16-bit 抖動與預聽頻譜資料來源（actions.js）、頻譜視窗改對數軸＋4096 點 FFT（eq.html、sp.html、wavesurfer.js、multitrack.js）。 */
+/* [修改] v56 → v57：播放時鐘改獨立檔案 pk-tick.js；電平改讀輸出端（wavesurfer.js）；吸附零交越支援立體聲＋接縫淡化（engine.js）；SW 改 stale-while-revalidate；eq／sp／mix 視窗小修正。
+ * 之後可用 node stamp-sw.js 自動帶入雜湊，不必手動遞增。 */
+/* [修改] v57 → v58：匯出取樣率轉換改用多相 windowed-sinc 重採樣器（新增 resample-sinc.js；actions.js 的 resampleChannel、index.html 同步更新）。 */
+/* [修改] v58 → v59：小修正（eq／sp 的 charset 移到最前、eq 峰值下降改依時間、三個視窗 lang 跟隨語系；main.css 選單加 dvh；oneup.js 加螢幕閱讀器朗讀）。 */
+/* [修改] v59 → v60：匯出取樣率轉換改在背景執行（新增 resample-worker.js；actions.js 的 resampleChannel 同步更新）。 */
+const CACHE_NAME = 'soundit-v60';
 
 const REQUIRED_ASSETS = [
 	'./',
@@ -60,6 +68,8 @@ const REQUIRED_ASSETS = [
 	'./webcodecs-encoder.js',
 	'./zip-store.js',
 	'./batch.js',
+	'./resample-sinc.js',	/* [新增] */
+	'./resample-worker.js',	/* [新增] */
 	'./fx-pg-eq.js',
 	'./envelope.js',
 	'./envelope-ui.js',
@@ -83,11 +93,13 @@ const REQUIRED_ASSETS = [
 	'./import-queue.js',
 	'./lz4-loader.js',
 	'./amss-format.js',
+	'./project-link.js',
 	'./ab.js',
 	'./multitrack.js',
 	'./spectrogram.js',
 	'./oneup.js',
 	'./recorder-worklet.js',
+	'./pk-tick.js',	/* [新增] */
 	'./tempo-estimator.js',
 	'./tempo-worker.js',
 	'./wav.js',
@@ -98,6 +110,7 @@ const REQUIRED_ASSETS = [
 	'./lz4-block-codec-wasm.js',
 	'./lz4-block-codec.wasm',
 	'./rnn_denoise.js',
+	'./denoise-worker.js',	/* [新增] */
 	'./rnn_denoise.wasm',
 	'./wavesurfer.js',
 	'./wavesurfer.regions.js'
@@ -152,28 +165,55 @@ self.addEventListener( 'activate', function ( event ) {
 	})());
 });
 
+/* [修改] 原本一律快取優先 + ignoreSearch。現在：
+ *   js / css / html / 導覽 → stale-while-revalidate（先給快取，背景更新）
+ *   wasm、圖示等 → 快取優先
+ * 快取鍵去掉查詢字串（?v=tp5），版本參數不再讓你吃到舊檔。 */
 self.addEventListener( 'fetch', function ( event ) {
-	event.respondWith( cacheFirst( event.request ) );
+	const req = event.request;
+	if ( req.method !== 'GET' ) return;
+	const url = new URL ( req.url );
+	if ( url.origin !== location.origin ) return;
+	if ( req.headers.has ( 'range' ) ) return;
+
+	const soft = req.mode === 'navigate' || /\.(?:js|css|html)$/i.test ( url.pathname ) || url.pathname.endsWith ( '/' );
+	event.respondWith ( soft ? staleWhileRevalidate ( req, event ) : cacheFirst ( req ) );
 });
 
 self.addEventListener( 'message', function ( event ) {
 	if ( event.data === 'SKIP_WAITING' ) self.skipWaiting();
 });
 
-async function cacheFirst( request ) {
-	if ( request.method !== 'GET' ) return fetch( request );
+function cacheKey ( request ) {
+	const u = new URL ( request.url );
+	u.search = '';
+	u.hash = '';
+	return u.href;
+}
 
-	const cachedResponse = await caches.match( request, { ignoreSearch: true } );
-	if ( cachedResponse !== undefined ) return cachedResponse;
+async function staleWhileRevalidate ( request, event ) {
+	const key = cacheKey ( request );
+	const cache = await caches.open( CACHE_NAME );
+	const cached = await cache.match( key );
 
-	try {
-		return await fetch( request );
-	} catch ( err ) {
+	const update = fetch( request, { cache: 'no-cache' } ).then( function ( res ) {
+		if ( res && res.ok && res.type === 'basic' ) cache.put( key, res.clone() );
+		return res;
+	}).catch( function () { return null; } );
 
-		if ( request.mode === 'navigate' ) {
-			const fallback = await caches.match( './index.html' );
-			if ( fallback ) return fallback;
-		}
-		throw err;
+	if ( cached ) { event.waitUntil( update ); return cached; }
+
+	const res = await update;
+	if ( res ) return res;
+	if ( request.mode === 'navigate' ) {
+		const fb = await cache.match( './index.html' );
+		if ( fb ) return fb;
 	}
+	return Response.error();
+}
+
+async function cacheFirst ( request ) {
+	const hit = await caches.match( cacheKey ( request ) );
+	if ( hit ) return hit;
+	return fetch( request );
 }

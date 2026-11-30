@@ -2475,7 +2475,8 @@ var WebAudio = function (_util$Observer) {
         _this.peakPyramidJob = null;
         _this.peakPyramidBytes = 0;
 
-        _this.FreqArr = new Uint8Array(512);
+        /* [修改] 頻譜顯示專用陣列：512 → 2048（對應 freqAnalyser 的 4096 點 FFT；視窗依陣列長度換算頻率，不再假設 512） */
+        _this.FreqArr = new Uint8Array(2048);
         if (_this.ac.addEventListener) {
             _this.ac.addEventListener('statechange', function () {
                 if (_this.state === PLAYING && _this.ac.state !== 'running') {
@@ -2551,13 +2552,20 @@ var WebAudio = function (_util$Observer) {
                 }
             });
 
-            var code = "class T extends AudioWorkletProcessor{constructor(){super();this.on=0;this.c=0;" +
-                "this.port.onmessage=e=>{this.on=e.data}}" +
-                "process(){if(this.on&&(++this.c&1)===0)this.port.postMessage(0);return true}}" +
-                "registerProcessor('pk-tick',T)";
-            var url = 'data:application/javascript;base64,' + btoa(code);
+            /* [修改] 原本以 data: URL 內嵌；改成先載入獨立檔案 pk-tick.js（可預快取、不受嚴格 CSP 影響），
+            * 失敗才退回 data URL。每個 AudioContext 只註冊一次（重複 registerProcessor 會丟例外）。 */
+            function loadTick () {
+                if (ac._pk_tick) return ac._pk_tick;
+                return ac._pk_tick = ac.audioWorklet.addModule('pk-tick.js').catch(function () {
+                    var code = "class T extends AudioWorkletProcessor{constructor(){super();this.on=0;this.c=0;" +
+                        "this.port.onmessage=e=>{this.on=e.data}}" +
+                        "process(){if(this.on&&(++this.c&1)===0)this.port.postMessage(0);return true}}" +
+                        "registerProcessor('pk-tick',T)";
+                    return ac.audioWorklet.addModule('data:application/javascript;base64,' + btoa(code));
+                });
+            }
 
-            ac.audioWorklet.addModule(url).then(function () {
+            loadTick().then(function () {
                 var n = new AudioWorkletNode(ac, 'pk-tick', {
                     numberOfInputs: 0,
                     numberOfOutputs: 1,
@@ -2592,35 +2600,14 @@ var WebAudio = function (_util$Observer) {
 
                 var time = _this2.getCurrentTime();
 
-                var buffer = _this2.buffer;
-                var sample_rate = buffer.sampleRate;
-                var offset = time * sample_rate >> 0;
-                var jump = 4;
-                var clip_level = 1.0;
-                var loudness = [0, 0];
-                var sr = 512;
-                var band_amp = 0;
-                var temp = 0;
-
-                for (var i = 0; i < buffer.numberOfChannels; ++i) {
-                    temp = 0;
-                    var chan_data = buffer.getChannelData(i);
-
-                    for (var j = 0; j < sr; j += jump) {
-                        var x = Math.abs(chan_data[offset + j]);
-                        if (x > temp) {
-                            temp = x;
-                        }
-                    }
-
-                    loudness[i] = 20 * Math.log10(temp) + 0.001;
-                }
-
-                _this2.peak_frequency = loudness;
+                /* [刪除] 原本掃原始緩衝（buffer / offset / jump / sr / temp 與 for 迴圈）算峰值的整段
+                 * [新增] 改讀輸出端（含音量、聲像、波封）的 AnalyserNode 電平 */
+                _this2.peak_frequency = _this2.readMeter ( ee.timeStamp );
 
                 if (_this2.logFrequencies) {
 
-                    _this2.analyser.getByteFrequencyData(_this2.FreqArr);
+                    /* [修改] 改讀專用的 freqAnalyser（4096 點）；原 analyser 維持 1024，電平（時域 RMS）行為不變 */
+                    (_this2.freqAnalyser || _this2.analyser).getByteFrequencyData(_this2.FreqArr);
                 }
 
                 if (time >= _this2.getDuration()) {
@@ -2657,6 +2644,13 @@ var WebAudio = function (_util$Observer) {
             this.envNode = this.ac.createGain ? this.ac.createGain () : this.ac.createGainNode ();
             this.envNode.gain.value = 1;
             this.analyser.connect(this.envNode);
+
+            /* [新增] 頻譜專用分析器：4096 點 FFT（約 10.8 Hz／格 @44.1k，原本 1024 點約 43 Hz／格，低頻看不清楚）。
+             * 另開一個而不是直接加大 analyser，因為 analyser 的時域資料也用來算電平，加大會讓電平反應變慢。
+             * AnalyserNode 會原樣傳遞音訊，不接輸出也會正常運作。 */
+            this.freqAnalyser = this.ac.createAnalyser();
+            this.freqAnalyser.fftSize = 4096;
+            this.analyser.connect(this.freqAnalyser);
             this.envNode.connect(this.splitterNode);
 
         }
@@ -2709,10 +2703,97 @@ var WebAudio = function (_util$Observer) {
         }
 
     }, {
+        /* [新增] 電平：在輸出端（mergerNode 之後）掛左右各一個 AnalyserNode，取峰值、RMS、峰值保持 */
+        key: 'ensureMeter',
+        value: function ensureMeter() {
+            if (this.meter) return true;
+            if (this.meterFailed) return false;
+            var ac = this.ac;
+            try {
+                if (!this.mergerNode || !ac.createChannelSplitter) throw 0;
+                var split = ac.createChannelSplitter(2), L = ac.createAnalyser(), R = ac.createAnalyser();
+                if (!L.getFloatTimeDomainData) throw 0;
+                L.fftSize = R.fftSize = 1024;
+                this.mergerNode.connect(split);
+                split.connect(L, 0);
+                split.connect(R, 1);
+                this.meterNodes = [split, L, R];
+                this.meter = {
+                    stamp: 0, L: L, R: R,
+                    bufL: new Float32Array(1024), bufR: new Float32Array(1024),
+                    peak: [-100, -100], rms: [-100, -100], hold: [-100, -100]
+                };
+                return true;
+            } catch (e) {
+                this.meter = null;
+                this.meterFailed = true;
+                return false;
+            }
+        }
+
+    }, {
+        key: 'readMeter',
+        value: function readMeter( stamp ) {
+            if (!this.ensureMeter()) return this.readMeterLegacy();
+            var m = this.meter;
+            var dt = m.stamp ? Math.max(0, Math.min(0.25, (stamp - m.stamp) / 1000)) : 0.016;
+            m.stamp = stamp;
+            var an = [m.L, m.R], buf = [m.bufL, m.bufR];
+            for (var c = 0; c < 2; ++c) {
+                an[c].getFloatTimeDomainData(buf[c]);
+                var x = buf[c], pk = 0, sum = 0;
+                for (var i = 0; i < x.length; ++i) {
+                    var v = x[i], a = v < 0 ? -v : v;
+                    if (a > pk) pk = a;
+                    sum += v * v;
+                }
+                var pdb = pk > 0 ? Math.max(-100, 20 * Math.log10(pk)) : -100;
+                var rdb = sum > 0 ? Math.max(-100, 10 * Math.log10(sum / x.length)) : -100;
+                m.peak[c] = pdb;
+                m.rms[c] = rdb;
+                m.hold[c] = pdb >= m.hold[c] ? pdb : Math.max(pdb, m.hold[c] - 20 * dt);   /* 每秒落 20 dB */
+            }
+            /* 與舊格式相容：[左, 右] 峰值 dB；另外掛 rms、hold 給新版電平表 */
+            var out = [m.peak[0], m.peak[1]];
+            out.rms = [m.rms[0], m.rms[1]];
+            out.hold = [m.hold[0], m.hold[1]];
+            return out;
+        }
+
+    }, {
+        key: 'readMeterLegacy',
+        value: function readMeterLegacy() {
+            var buffer = this.buffer;
+            var offset = this.getCurrentTime() * buffer.sampleRate >> 0;
+            var out = [-100, -100];
+            for (var i = 0; i < buffer.numberOfChannels && i < 2; ++i) {
+                var d = buffer.getChannelData(i), t = 0;
+                for (var j = 0; j < 512; j += 4) { var x = Math.abs(d[offset + j]); if (x > t) t = x; }
+                out[i] = t > 0 ? Math.max(-100, 20 * Math.log10(t)) : -100;
+            }
+            if (buffer.numberOfChannels === 1) out[1] = out[0];
+            return out;
+        }
+
+    }, {
+        key: 'getMeter',
+        value: function getMeter() {
+            return this.meter || null;
+        }
+
+    }, {
         key: 'decodeArrayBuffer',
         value: function decodeArrayBuffer(arraybuffer, callback, errback) {
 
             PKAudioEditor.engine.ID3 (arraybuffer);
+
+            /* [新增] 留一份原始檔位元組（decodeAudioData 會把傳入的 ArrayBuffer 清空），解碼成功後登記到緩衝上：
+             * 存專案（.amss）時直接放原檔，不必存解碼後的取樣。見 amss-format.js 的 audioSrc */
+            var keep_src = null;
+            try {
+                if (PKAudioEditor._deps && PKAudioEditor._deps.audioSrc && arraybuffer && arraybuffer.byteLength)
+                    keep_src = arraybuffer.slice (0);
+            } catch (e) {}
 
             if (!this.offlineAc) {
                 this.offlineAc = this.getOfflineAudioContext(44100);
@@ -2720,6 +2801,9 @@ var WebAudio = function (_util$Observer) {
 
             var promise = this.offlineAc.decodeAudioData(arraybuffer, function (data) {
 
+                if (keep_src) {
+                    try { PKAudioEditor._deps.audioSrc.set (data, { bytes: keep_src, kind: 1 }); } catch (e) {}
+                }
                 return callback(data);
             }, errback);
 
@@ -3277,6 +3361,12 @@ var WebAudio = function (_util$Observer) {
 
             this.scriptNode.disconnect();
             this.analyser.disconnect();
+            this.freqAnalyser && this.freqAnalyser.disconnect();	/* [新增] */
+            if (this.meterNodes) {	/* [新增] */
+                this.meterNodes.forEach(function (n) { try { n.disconnect(); } catch (e) {} });
+                this.meterNodes = null;
+                this.meter = null;
+            }
 
             if (this.params.closeAudioContext) {
 
@@ -3656,5 +3746,3 @@ module.exports = exports['default'];
 
   });
 });
-
-

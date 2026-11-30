@@ -117,30 +117,89 @@ window.PKSampleURL = function () {
 			if (list.length) app.mrk.loadEd (list, false);
 		}
 
-		this.TrimTo = function( val, num ) {
-			var nums = {'0':1, '1':10, '2':100,'3':1000,'4':10000,'5':100000};
-			var dec = nums[num];
-			return ((val *dec) >> 0) / dec;
+		/* [新增] 目前緩衝的取樣率；取不到回傳 0 */
+		function curRate () {
+			try {
+				var b = wavesurfer.backend;
+				return (b.buffer && b.buffer.sampleRate) || (b.ac && b.ac.sampleRate) || 0;
+			} catch (e) { return 0; }
 		}
 
+		this.TrimTo = function( val, num ) {
+			/* [新增] num >= 3（選取起點／長度）改為取樣點精度：四捨五入到最近的取樣點，
+			 * 不再截到毫秒（44.1 kHz 下最多差 44 個取樣點、起訖各自截斷最多差約 2 ms）。
+			 * 加 1e-6 個取樣點的微量，是為了讓後面各處 (秒 * 取樣率) >> 0 不會因浮點誤差少一個取樣點。 */
+			if (num >= 3) {
+				var sr = curRate ();
+				if (sr > 0 && isFinite (val)) return (Math.round (val * sr) + 1e-6) / sr;
+			}
+			var nums = {'0':1, '1':10, '2':100,'3':1000,'4':10000,'5':100000};
+			var dec = nums[num];
+			return Math.floor (val * dec) / dec;	/* [修改] 原本 ((val * dec) >> 0) / dec，超過 2^31 會溢位 */
+		}
+
+		/* [修改] snapTime：原本只看第一個作用中聲道；現在所有作用中聲道一起找。
+		 * 先找「所有聲道同時過零」的點；找不到（立體聲常見）就取各聲道偏離零的幅度總和最小者。 */
+		var SNAP_DIST_W = 0.02;	/* 距離權重：越小越傾向找最安靜的點，越大越傾向離原位置近 */
 		function snapTime ( t ) {
 			var b = wavesurfer.backend && wavesurfer.backend.buffer;
 			if (!b) return t;
 			if (t <= 0 || t >= b.duration) return Math.max (0, Math.min (b.duration, t));
 
-			var c = 0;
-			while (c < b.numberOfChannels - 1 && wavesurfer.ActiveChannels && !wavesurfer.ActiveChannels[c]) ++c;
-			var r = b.sampleRate;
-			var d = b.getChannelData ( c );
-			var i = Math.max (1, Math.min (d.length - 1, (t * r) >> 0));
-			var m = Math.min ((r / 125) >> 0, i, d.length - i - 1);
-			for (var j = 0; j <= m; ++j) {
-				var k = i - j;
-				if (d[k] === 0 || d[k - 1] < 0 && d[k] > 0 || d[k - 1] > 0 && d[k] < 0) return k / r;
-				k = i + j;
-				if (d[k] === 0 || d[k - 1] < 0 && d[k] > 0 || d[k - 1] > 0 && d[k] < 0) return k / r;
+			var chs = [];
+			for (var c = 0; c < b.numberOfChannels; ++c)
+				if (!wavesurfer.ActiveChannels || wavesurfer.ActiveChannels[c]) chs.push (b.getChannelData ( c ));
+			if (!chs.length) chs.push (b.getChannelData ( 0 ));
+
+			var r = b.sampleRate, len = chs[0].length;
+			var i = Math.max (1, Math.min (len - 1, (t * r) >> 0));
+			var m = Math.min ((r / 125) >> 0, i - 1, len - i - 1);
+			if (m < 0) return t;
+
+			function cross ( d, k ) {
+				var a = d[k - 1], v = d[k];
+				return v === 0 || (a < 0 && v > 0) || (a > 0 && v < 0);
 			}
-			return t;
+
+			var best = -1, best_cost = Infinity;
+			for (var j = 0; j <= m; ++j) {
+				for (var s = 0; s < (j ? 2 : 1); ++s) {
+					var k = s ? i + j : i - j;
+					var all = true, amp = 0;
+					for (c = 0; c < chs.length; ++c) {
+						if (cross (chs[c], k)) continue;
+						all = false;
+						amp += Math.min (Math.abs (chs[c][k - 1]), Math.abs (chs[c][k]));
+					}
+					if (all) return k / r;
+					if (chs.length > 1) {
+						var cost = amp + SNAP_DIST_W * j / (m || 1);
+						if (cost < best_cost) { best_cost = cost; best = k; }
+					}
+				}
+			}
+			return best >= 0 ? best / r : t;
+		}
+
+		/* [新增] 接縫短淡化：剪下／刪除後，在接縫前後各 N ms 做淡出／淡入，避免爆音。
+		 * 預設 3 ms；localStorage 'pk_splice_fade' 可設 0（關閉）～10。 */
+		function spliceFadeMs () {
+			try {
+				var v = localStorage.getItem ('pk_splice_fade');
+				return v === null ? 3 : Math.max (0, Math.min (10, +v || 0));
+			} catch (e) { return 3; }
+		}
+		function fadeSplice ( buffer, at_sec, ms ) {
+			if (!buffer || !ms) return ;
+			var r = buffer.sampleRate, at = Math.round (at_sec * r);
+			var n = Math.max (8, Math.round (r * ms / 1000));
+			if (at <= 0 || at >= buffer.length) return ;
+			var a = Math.max (0, at - n), z = Math.min (buffer.length, at + n);
+			for (var c = 0; c < buffer.numberOfChannels; ++c) {
+				var d = buffer.getChannelData (c);
+				for (var i = a; i < at; ++i) d[i] *= (at - i) / n;
+				for (i = at; i < z; ++i) d[i] *= (i - at + 1) / n;
+			}
 		}
 		wavesurfer.SnapTime = snap_sel ? snapTime : null;
 
@@ -1375,6 +1434,7 @@ window.PKSampleURL = function () {
 				start,
 				end
 			);
+			fadeSplice ( wavesurfer.backend.buffer, start, spliceFadeMs () );	/* [新增] 接縫淡化（復原狀態已在 Trim 前存好，不受影響） */
 			app.fireEvent ('RequestEnvelopeRemap', start, end, 0);	/* [新增] 波封控制點跟著位移（at, 刪除長度, 插入長度） */
 			wavesurfer.regions.clear();
 
@@ -2884,7 +2944,9 @@ window.PKSampleURL = function () {
 		});
 
 		var noisernn_load = !1;
-        app.listenFor("RequestActionFX_NoiseRNN", function (a) {
+        /* [修改] 原本的同步降噪（主執行緒、會凍結介面）改成具名函式 noiseRNNLegacy，
+         * 只在 Worker 不可用（file://、舊瀏覽器、denoise-worker.js 載入失敗）時作為退路 */
+        var noiseRNNLegacy = function (a) {
         	var h = wavesurfer;
             if (q.is_ready) {
                 app.fireEvent("RequestPause");
@@ -2929,6 +2991,115 @@ window.PKSampleURL = function () {
                       }),
                       document.head.appendChild(a));
             }
+        };
+
+        /* [新增] 降噪 Worker 版 ------------------------------------------------
+         * 在 denoise-worker.js 背景處理，介面不凍結，可取消、有進度。
+         * 完成時才寫入復原紀錄與取代音訊；若處理期間音訊被編輯過（緩衝或復原紀錄變了），
+         * 放棄這次結果，避免覆蓋使用者的新編輯。 */
+        var noise_busy = false;
+        function NL ( zh, en ) {
+        	return (PKLocale.getLang && PKLocale.getLang () === 'en') ? en : zh;
+        }
+        function noiseBusyUI ( onCancel ) {
+        	var el = d.createElement ('div');
+        	el.className = 'pk_oneup';
+        	el.style.cssText = 'top:58px;margin-top:0;opacity:1;transform:translateX(-50%);pointer-events:auto;font-size:13px';
+        	var txt = d.createElement ('span');
+        	var btn = d.createElement ('button');
+        	btn.className = 'pk_modal_a_bottom pk_modal_a_accpt';
+        	btn.style.cssText = 'float:none;display:inline-block;margin-left:10px';
+        	btn.textContent = NL ('取消', 'Cancel');
+        	btn.onclick = onCancel;
+        	el.appendChild (txt);
+        	el.appendChild (btn);
+        	d.body.appendChild (el);
+        	var ui = {
+        		set: function ( p ) { txt.textContent = NL ('降噪處理中… ', 'Reducing noise… ') + p + '%'; },
+        		close: function () { el.parentNode && el.parentNode.removeChild (el); }
+        	};
+        	ui.set (0);
+        	return ui;
+        }
+        function lastUndo () {
+        	try { return app.state && app.state.getLastUndoState (); } catch (e) { return null; }
+        }
+
+        /* 回傳 true＝已交給 Worker 處理；false＝無法使用 Worker，呼叫端改走 noiseRNNLegacy */
+        function noiseRNNInWorker () {
+        	if (!w.Worker || w.location.protocol === 'file:') return false;
+        	var h = wavesurfer, wk;
+        	try { wk = new Worker ('denoise-worker.js'); } catch (e) { return false; }
+
+        	var f = h.regions.list[0];
+        	if (!f) { h.regions.add ({ start: 0, end: h.getDuration (), id: 't' }); f = h.regions.list[0]; }
+        	var m = q.TrimTo (f.start, 3);
+        	var k = q.TrimTo (f.end - f.start, 3);
+        	var src = h.backend.buffer;
+        	var undo0 = lastUndo ();
+        	var u = AudioUtils.Copy (m, k);
+        	var chans = [], bufs = [];
+        	for (var c = 0; c < u.numberOfChannels; ++c) {
+        		var arr = u.getChannelData (c).slice ();
+        		chans.push (arr);
+        		bufs.push (arr.buffer);
+        	}
+
+        	noise_busy = true;
+        	var finished = false;
+        	var ui = noiseBusyUI (function () {
+        		finish ();
+        		OneUp (NL ('已取消降噪', 'Noise reduction canceled'), 1100);
+        	});
+        	function finish () {
+        		if (finished) return ;
+        		finished = true;
+        		noise_busy = false;
+        		try { wk.terminate (); } catch (e) {}
+        		ui.close ();
+        	}
+
+        	wk.onmessage = function ( ev ) {
+        		var msg = ev.data;
+        		if (finished) return ;
+        		if (msg.type === 'progress') { ui.set (msg.p); return ; }
+        		if (msg.type === 'done') {
+        			finish ();
+        			if (h.backend.buffer !== src || lastUndo () !== undo0) {
+        				OneUp (NL ('降噪已放棄：處理期間音訊被修改', 'Noise reduction discarded: audio changed while processing'), 1800);
+        				return ;
+        			}
+        			for (var c = 0; c < u.numberOfChannels; ++c) u.getChannelData (c).set (msg.chans[c]);
+        			app.fireEvent ('StateRequestPush', { desc: t('desc.noise_rnn'), meta: [m, k], data: src });
+        			AudioUtils.Replace (m, k, u);
+        			app.fireEvent ('RequestSeekTo', m / h.getDuration ());
+        			wavesurfer.regions.clear ();
+        			h.regions.add ({ start: m, end: m + k, id: 't' });
+        			OneUp (t('engine.applied_noise_rnn'));
+        			return ;
+        		}
+        		/* 錯誤：退回同步路徑（此時音訊還沒被動過） */
+        		finish ();
+        		console.error ('denoise worker:', msg.message);
+        		noiseRNNLegacy ();
+        	};
+        	wk.onerror = function ( ev ) {
+        		if (finished) return ;
+        		finish ();
+        		console.error ('denoise worker failed to load', ev && ev.message);
+        		noiseRNNLegacy ();
+        	};
+
+        	/* [修改] 傳真實取樣率：Worker 會自己轉成 48 kHz 處理再轉回（原本固定標示 44100） */
+        	wk.postMessage ({ id: 1, rate: src.sampleRate || 44100, chans: chans }, bufs);
+        	return true;
+        }
+
+        app.listenFor ('RequestActionFX_NoiseRNN', function () {
+        	if (!q.is_ready || noise_busy) return ;
+        	app.fireEvent ('RequestPause');
+        	if (noiseRNNInWorker ()) return ;
+        	noiseRNNLegacy ();
         });
 
 		app.listenFor ('RequestActionFX_FadeIn', function ( val ) {
@@ -4015,7 +4186,16 @@ window.PKSampleURL = function () {
 			}
 
 			if (type === 'h') {
-				wavesurfer.SetZoom ( 0.5, val );
+				/* [修改] 以游標（播放線）位置為中心縮放；游標不在目前畫面內才退回以畫面中央為中心 */
+				var zw = 0.5;
+				try {
+					var zdur = wavesurfer.getDuration (), zvis = wavesurfer.VisibleDuration;
+					if (zdur > 0 && zvis > 0) {
+						var zp = (wavesurfer.backend.getPlayedPercents () * zdur - wavesurfer.LeftProgress) / zvis;
+						if (zp >= 0 && zp <= 1) zw = Math.max (0.001, zp);	/* SetZoom 把 0 當成「沒指定」，所以至少給一個很小的值 */
+					}
+				} catch (e) {}
+				wavesurfer.SetZoom ( zw, val );
 			}
 
 			if (type === 'v') {

@@ -12458,13 +12458,70 @@ var samples_left = null;
 var samples_right = null;
 var first_buffer = true;
 
+/* [新增] 串流模式要用的轉換（16-bit，mp3 不抖動）；載入失敗不影響舊路徑 */
+try { importScripts ('pcm-convert.js'); } catch (e) {}
+
+/* ---------------------------------------------------------------------------
+ * [新增] 串流模式（標頭帶 stream:1）
+ * 主執行緒送 Float32 小塊 { l, r, m }，最後送 { end:1 }；這裡逐塊轉成 16-bit 後照原本的
+ * 2304 點一塊餵給 lamejs。主執行緒的塊長固定是 2304 的整數倍，所以每次 encodeBuffer 的
+ * 呼叫邊界與舊路徑完全相同（輸出位元組相同）。每塊處理完回 { ack:1 }。
+ * --------------------------------------------------------------------------- */
+var stream_mode = false;
+var stream_conv = null;
+var stream_data = [];
+var stream_total = 0;
+var stream_done = 0;
+var stream_pct = -1;
+
+function mp3Chunk(c) {
+    var l = c.l, r = c.r, m = c.m, n = l.length, i, conv = stream_conv;
+    var L16 = new Int16Array(n);
+    var R16 = (channels > 1 && r) ? new Int16Array(n) : null;
+    for (i = 0; i < n; ++i) {
+        L16[i] = conv(m ? (l[i] + m[i]) * 0.5 : l[i]);
+        if (R16) R16[i] = conv(r[i]);
+    }
+    var block = 1152 * 2;
+    for (i = 0; i < n; i += block) {
+        var mp3buf = mp3encoder.encodeBuffer(L16.subarray(i, i + block), R16 ? R16.subarray(i, i + block) : null);
+        if (mp3buf.length > 0) stream_data.push(mp3buf);
+    }
+    stream_done += n;
+    var pct = stream_total ? Math.min(99, ((stream_done / stream_total) * 100) >> 0) : 0;
+    if (pct !== stream_pct) { stream_pct = pct; postMessage({ percentage: pct }); }
+    postMessage({ ack: 1 });
+}
+
+function mp3Finish() {
+    var mp3buf = mp3encoder.flush();
+    if (mp3buf.length > 0) stream_data.push(mp3buf);
+    var blob = new Blob(stream_data, {type:'audio/mp3'});
+    stream_data = [];
+    postMessage(blob);
+}
+
 onmessage = function( ev ) {
     if (!ev.data) return ;
+
+    /* [新增] 串流模式：資料塊與結束訊號 */
+    if (stream_mode && !ev.data.sample_rate) {
+        if (ev.data.end) mp3Finish();
+        else mp3Chunk(ev.data);
+        return ;
+    }
 
 	if (ev.data.sample_rate) {
 		sample_rate = ev.data.sample_rate / 1;
 		kbps = ev.data.kbps / 1;
         channels = ev.data.channels / 1;
+
+		if (ev.data.stream && self.PKPCM) {
+			stream_mode = true;
+			stream_conv = self.PKPCM.create(16, 0).convert;
+			stream_total = ev.data.samples / 1 || 0;
+			mp3encoder = new lamejs.Mp3Encoder (channels, sample_rate, kbps);
+		}
 
 		return ;
 	}
@@ -12517,5 +12574,3 @@ onmessage = function( ev ) {
     postMessage( blob );
 
 }
-
-

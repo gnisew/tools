@@ -1349,6 +1349,7 @@
 
 	PKAE._deps.mrkpanel = {
 		open: open, close: close, toggle: toggle, isOpen: function () { return open_; },
+		exportUi: function () { exportUi (); },	/* [新增] 檔案選單的「匯出標記…」呼叫 */
 		/* 停靠：dock('l'|'r'|'f')；side() 回傳目前模式 */
 		dock: setMode, side: function () { return mode; },
 		/* 目前在清單勾選的標記 id（給分割匯出使用；面板沒開過就是空的） */
@@ -1358,4 +1359,3 @@
 	};
 
 })( window, document, PKAudioEditor );
-

@@ -1,3 +1,6 @@
+/* --------------------------------------------------------------------------
+ * 📄 原始檔案: multitrack.js 
+ * -------------------------------------------------------------------------- */
 (function ( w, d, PKAE ) {
 	'use strict';
 
@@ -26,6 +29,7 @@
 		var clip_uid = 1;
 		var selected_track = null;
 		var selected_clip = null;
+		var opening_single = false;	// [新增] 切回單軌自動載入片段時的防重入旗標
 		var editing_clip = null;
 		var default_px_per_sec = 86;
 		var default_row_h = app.isMobile ? 134 : 88;
@@ -51,6 +55,8 @@
 		var play_sync = 0;
 		var render_raf = 0;
 		var throttle_wheel = 0;
+		var throttle_wheel_v = 0;		// [新增] Alt＋滾輪垂直縮放的節流
+		var ROW_H_MAX = 320;			// [新增] 音軌高度上限（原本寫死 130，放大波封編輯時不夠用）
 		var throttle_hover = 0;
 		var ruler_left = -1;
 		var playhead_x = null;
@@ -73,10 +79,16 @@
 		var clip_copy = null;
 		/* [新增] 片段波封：編輯模式開關、目前選取／滑過的控制點、拖曳狀態 */
 		var env_edit = false;
+		var mt_tool = 'hand';		// [新增] 拖曳工具：'hand'＝手型（預設）、'select'＝選取
+		var region_vis = null;		// [新增] 選取範圍的色塊疊層（畫在選取中的 clip 之上，不攔截滑鼠）
+		var region_full_h = 0;		// [新增] 範圍涵蓋全部軌道時的高度
+		var mt_wheel = 'v';		// [新增] 滾輪模式：'v'＝上下滾動（預設）、'h'＝左右滾動、'z'＝縮放
+		var btn_tool = null;		// [新增] 左下角縮放區的切換鈕
 		var env_sel = null;
 		var env_hover = null;
 		var env_drag = null;
 		var env_info = null;
+		var env_rc_time = 0;		// 剛用右鍵刪掉控制點的時間（刪點會重繪、換掉 svg，所以放在模組層級；800ms 內的 contextmenu 一律不開選單）
 		var env_line = true;		// 停止編輯時是否顯示波封線（工具列「線」）
 		var env_raf = 0;
 		var ENV_TOP = 1;			// 線性刻度：波形頂端 = 增益 1.0（與單軌波封一致）
@@ -417,43 +429,208 @@
 
 		q.getState = cloneState;
 
-		function ExportSession ( name ) {
+		/* [修改] 改成非同步（沒有原檔的音訊要先編 FLAC）：cb ( 成功與否 ) 在完成時呼叫；回傳值只代表「有開始處理」。
+		 * opts.lean：精簡專案（有原始檔的音訊只存連結，不放音訊） */
+		function ExportSession ( name, cb, opts ) {
 			if (!tracks.length) {
 				OneUp (t('mt.msg.nothing_save'), 1200);
+				cb && cb ( false );
 				return false;
 			}
 			var st = cloneState ();
 			if (app.mrk) st.markers = app.mrk.serMt ();
-			if (!app.amss || !app.amss.ExportMultitrack ||
-				!app.amss.ExportMultitrack ( name, st ))
-			{
+			return exportState ( name, st, cb, opts );
+		}
+
+		function exportState ( name, st, cb, opts ) {
+			if (!app.amss || !app.amss.ExportMultitrack) {
 				OneUp (t('mt.msg.save_fail'), 1400);
+				cb && cb ( false );
 				return false;
 			}
-			OneUp (t('mt.msg.saved'), 1000);
+			OneUp (tL ('mt.msg.saving', '儲存專案中…', 'Saving project…'), 1500);
+			return app.amss.ExportMultitrack ( name, st, function ( ok ) {
+				OneUp (ok ? t('mt.msg.saved') : t('mt.msg.save_fail'), ok ? 1000 : 1400);
+				cb && cb ( !!ok );
+			}, opts );
+		}
+
+		/* [新增] 「只有單軌音訊」時的存檔狀態：包成 1 軌、1 個片段（單軌標記與單軌波封都寫進去）。沒有可存的內容回傳 null */
+		function singleSaveState ( name ) {
+			var eng = app.engine;
+			var buf = eng && eng.is_ready && eng.wavesurfer && eng.wavesurfer.backend && eng.wavesurfer.backend.buffer;
+			if (!buf || !buf.length || !tracks.length) return null;
+			var st = cloneState ();
+			var erec = app.envui && app.envui.serialize ? app.envui.serialize () : null;		// 單軌波封（時間＝音檔來源時間，片段從 0 開始所以可直接用）
+			st.tracks = st.tracks.slice (0, 1);
+			st.clips = [{
+				id: 'mc' + clip_uid,
+				track: st.tracks[0].id,
+				start: 0,
+				in: 0,
+				out: buf.duration,
+				fi: 0,
+				fo: 0,
+				env: erec && erec.p && erec.p.length ? erec.p.map ( function ( a ) { return {time: a[0], val: a[1]}; } ) : null,
+				env_off: erec ? !erec.u : false,
+				name: eng.file_name || eng.FileName || name || 'Audio',
+				buffer: buf
+			}];
+			st.clip_uid = clip_uid + 1;
+			st.selected_track = st.tracks[0].id;
+			st.selected_clip = null;
+			st.markers = app.mrk ? app.mrk.serEd () : [];
+			return st;
+		}
+
+		/* [新增] 儲存專案（.amss，含標記）：
+		 *   - 已有多軌專案（有片段）：等同 ExportSession（單軌編輯中的片段先寫回）
+		 *   - 只有單軌音訊：包成「1 軌、1 個片段」的專案；重新開啟會進多軌
+		 * opts.lean：精簡專案 */
+		function SaveProject ( name, cb, opts ) {
+			if (clips.length) {
+				if (!on) { syncEditingClip (); envFromSingle (); }		// 單軌正在編輯的片段：內容與波封先寫回
+				return ExportSession ( name, cb, opts );
+			}
+			var st = app.amss && app.amss.ExportMultitrack ? singleSaveState ( name ) : null;
+			if (!st) {
+				OneUp (t('mt.msg.nothing_save'), 1200);
+				cb && cb ( false );
+				return false;
+			}
+			return exportState ( name, st, cb, opts );
+		}
+
+		/* [新增] 存檔前分析（精簡專案選項視窗用）：每份音訊會連結還是內含。沒有可存的內容回傳 null */
+		function AnalyzeSave () {
+			if (!app.amss || !app.amss.Analyze) return null;
+			var st = null;
+			if (clips.length) {
+				if (!on) { syncEditingClip (); envFromSingle (); }
+				st = cloneState ();
+			}
+			else st = singleSaveState ('');
+			return st && st.clips.length ? app.amss.Analyze ( st ) : null;
+		}
+
+		/* [新增] 目前還沒連結到原檔的音訊（占位緩衝）。每份不同的音訊一筆：{ buffer, info:{link,ch,rate,len,name}, name, clips } */
+		function GetMissing () {
+			var A = PKAE._deps.audioSrc, out = [], seen = [], i, k;
+			if (!A || !A.getMissing) return out;
+			for (i = 0; i < clips.length; ++i) {
+				var b = clips[i].buffer;
+				if (!b) continue;
+				k = seen.indexOf ( b );
+				if (k >= 0) { ++out[k].clips; continue; }
+				seen.push ( b );
+				var m = A.getMissing ( b );
+				out.push ( m ? { buffer: b, info: m, name: m.name || clips[i].name || 'Audio', clips: 1 } : { buffer: b, info: null, clips: 1 } );
+			}
+			return out.filter ( function ( x ) { return !!x.info; } );
+		}
+
+		function isMissingBuf ( b ) {
+			var A = PKAE._deps.audioSrc;
+			return !!(A && A.isMissing && b && A.isMissing ( b ));
+		}
+
+		/* 會讀取取樣的操作（單軌開啟、效果、調音…）碰到缺檔片段就擋下來，不然靜音的占位會被當成真內容寫回專案 */
+		function blockMissing ( clip ) {
+			if (!clip || !isMissingBuf ( clip.buffer )) return false;
+			OneUp (tL ('mt.msg.missing_block', '這個片段的素材還沒連結到原檔，請先到「檔案 → 連結缺少的素材」', 'This clip\'s source file is not linked yet. Use File → Link missing media first.'), 2600);
 			return true;
 		}
 
-		function LoadSessionBuffer ( buf, name ) {
+		/* [新增] 缺檔的占位緩衝補上真音訊：片段、復原／重做紀錄、剪貼簿裡的舊緩衝一併換成新的，不產生復原步驟（這不是編輯） */
+		function ReplaceBuffer ( oldb, newb ) {
+			if (!oldb || !newb || oldb === newb) return 0;
+			var n = 0;
+			for (var i = 0; i < clips.length; ++i) {
+				if (clips[i].buffer !== oldb) continue;
+				clips[i].buffer = newb;
+				if (clips[i].out > newb.duration) clips[i].out = newb.duration;
+				++n;
+			}
+			if (clip_copy && clip_copy.buffer === oldb) clip_copy.buffer = newb;
+			if (app.state && app.state.replaceBuffer) app.state.replaceBuffer ( oldb, newb );
+			if (n) {
+				scheduleAutoSave ();
+				queuePlayRefresh ( true );
+				render ();
+				app.fireEvent ('DidUpdateMultitrack');
+			}
+			return n;
+		}
+
+		/* [新增] 新增空白專案：停掉自動儲存、清掉單軌與多軌的自動儲存紀錄，再用「不帶網址參數」重新載入頁面，
+		 * 得到和第一次開啟一模一樣的乾淨狀態（標記、面板、復原紀錄、檔名、效果狀態都一併重置）。
+		 * 原本在多軌，重新載入後自動回到（空的）多軌。呼叫前由選單負責詢問是否先儲存。 */
+		function NewProject () {
+			auto_on = false;
+			auto_dirty = false;
+			if (auto_timer) { w.clearTimeout ( auto_timer ); auto_timer = 0; }
+			try { Stop (); } catch (e) {}
+			try { app.fireEvent ('RequestPause'); } catch (e) {}
+			var was_mt = on;
+			var done = false;
+			var left = 2;
+			function go () {
+				if (done) return ;
+				done = true;
+				mtFlagSet ( false );
+				try { w.sessionStorage.setItem ('pk_new_mt', was_mt ? '1' : '0'); } catch (e) {}
+				w.location.replace ( w.location.pathname );
+			}
+			function step () { if (--left <= 0) go (); }
+			autoClear ( step );
+			try {
+				if (app.fls && app.fls.Init && app.fls.ClearAuto)
+					app.fls.Init (function ( err ) {
+						if (err) step (); else app.fls.ClearAuto ( step );
+					});
+				else step ();
+			}
+			catch (e) { step (); }
+			w.setTimeout ( go, 2500 );		// 保險：資料庫沒回應也要照樣重新載入
+		}
+
+		/* [修改] keep：只在背景還原專案資料，不切到多軌、不清單軌復原紀錄、不跳訊息（重新整理前人在單軌時用）；
+		 * edit_idx：還原後把第幾個片段接回「單軌編輯中」，單軌的「返回多軌」才會作用在原來的片段上 */
+		function LoadSessionBuffer ( buf, name, keep, edit_idx ) {
 			if (!app.amss || !app.amss.IsBuffer || !app.amss.IsBuffer ( buf ))
 				return false;
 
-			app.fireEvent ('WillDownloadFile');
-			try {
-				var st = app.amss.DecodeMultitrack ( buf );
-				if (!st) throw 0;
-				editing_clip = null;
-				app.fireEvent ('StateRequestClearAll');
-				Toggle ( true, true );
-				restoreState ( st );
-				if (app.mrk) app.mrk.loadMt (st.markers, false);
-				app.fireEvent ('DidUpdateMultitrack');
-				OneUp (t('mt.msg.loaded') + (name ? ': ' + app.escapeHtml (name) : ''), 1200);
+			if (!keep) app.fireEvent ('WillDownloadFile');
+			auto_hold = true;		// [新增] 解碼期間（壓縮音訊要非同步解碼）不要讓自動儲存把「還是空的」專案寫回去
+			function finish ( st ) {
+				try {
+					if (!st) throw 0;
+					editing_clip = null;
+					if (!keep) {
+						app.fireEvent ('StateRequestClearAll');
+						Toggle ( true, true );
+					}
+					restoreState ( st );
+					if (keep && edit_idx >= 0 && clips[edit_idx]) editing_clip = clips[edit_idx].id;	// [新增]
+					if (app.mrk) app.mrk.loadMt (st.markers, false);
+					app.fireEvent ('DidUpdateMultitrack');
+					if (keep) updateToggleLabel ();
+					else OneUp (t('mt.msg.loaded') + (name ? ': ' + app.escapeHtml (name) : ''), 1200);
+					/* [新增] 精簡專案：有找不到原檔的音訊，跳出「缺少的素材」視窗（專案已經開好，缺的先是靜音占位） */
+					var PL = PKAE._deps.projectLink;
+					if (PL && PL.open && GetMissing ().length) w.setTimeout (function () { PL.open ( app ); }, 150);
+				}
+				catch (e) {
+					OneUp (t('mt.msg.load_fail'), 1400);
+				}
+				auto_hold = false;
+				if (!keep) app.fireEvent ('DidDownloadFile');
 			}
-			catch (e) {
-				OneUp (t('mt.msg.load_fail'), 1400);
-			}
-			app.fireEvent ('DidDownloadFile');
+			// [修改] 讀檔改走非同步解碼（含壓縮音訊的新格式）；沒有非同步版（舊程式）就退回同步版
+			if (app.amss.DecodeMultitrackAsync)
+				app.amss.DecodeMultitrackAsync ( buf, finish, function () { finish ( null ); });
+			else
+				finish ( app.amss.DecodeMultitrack ( buf ) );
 			return true;
 		}
 
@@ -463,8 +640,18 @@
 		var AUTO_DB = 'soundit-mt-autosave';
 		var auto_on = false;
 		var auto_dirty = false;
+		var auto_hold = false;
 		var auto_busy = false;
 		var auto_timer = 0;
+
+		/* [新增] 記住「重新整理前是不是在多軌模式」：下次開啟直接回到多軌並還原專案，不再先進單軌、再問要不要還原 */
+		var MT_FLAG = 'pk_mt_mode';
+		function mtFlagGet () {
+			try { return w.localStorage.getItem ( MT_FLAG ) === '1'; } catch (e) { return false; }
+		}
+		function mtFlagSet ( v ) {
+			try { w.localStorage.setItem ( MT_FLAG, v ? '1' : '0' ); } catch (e) {}
+		}
 
 		function zhUI () {
 			return /^zh/i.test ( (PKLocale.getLang && PKLocale.getLang ()) || '' );
@@ -533,7 +720,7 @@
 		function runAutoSave () {
 			auto_timer = 0;
 			if (!auto_dirty) return ;
-			if (auto_busy || play || rec) {
+			if (auto_busy || auto_hold || play || rec) {
 				auto_timer = w.setTimeout ( runAutoSave, 3000 );
 				return ;
 			}
@@ -545,31 +732,38 @@
 			}
 			if (!app.amss || !app.amss.EncodeMultitrack) return ;
 
-			var blob = null;
+			var st = null;
 			try {
-				var st = cloneState ();
+				st = cloneState ();
 				if (app.mrk) st.markers = app.mrk.serMt ();
-				blob = app.amss.EncodeMultitrack ( st );
 			}
-			catch (e) { blob = null; }
-			if (!blob) return ;
+			catch (e) { st = null; }
+			if (!st) return ;
 
+			// [修改] 改成非同步編碼：有原檔的音訊直接放原檔位元組、其餘編成 FLAC（同一份音訊只編一次，之後沿用），自動儲存不再是數百 MB
 			auto_busy = true;
 			auto_dirty = false;
 			var count = clips.length;
-			var r = new FileReader ();
-			r.onload = function () {
-				autoPut ({buf: r.result, time: Date.now (), clips: count}, function ( ok ) {
+			var ed = editing_clip ? clips.indexOf ( findClip ( editing_clip ) ) : -1;		// [新增] 一併記下「正在單軌編輯的片段」是第幾個，重新整理後才接得回「返回多軌」
+			var enc_fn = app.amss.EncodeMultitrackAsync ?
+				function ( cb ) { app.amss.EncodeMultitrackAsync ( st, cb ); } :
+				function ( cb ) { var b = null; try { b = app.amss.EncodeMultitrack ( st ); } catch (e) {} cb ( b ); };
+			enc_fn ( function ( blob ) {
+				if (!blob) { auto_busy = false; return ; }
+				var r = new FileReader ();
+				r.onload = function () {
+					autoPut ({buf: r.result, time: Date.now (), clips: count, edit: ed}, function ( ok ) {
+						auto_busy = false;
+						if (!ok) auto_dirty = true;
+						if (auto_dirty) scheduleAutoSave ();
+					});
+				};
+				r.onerror = function () {
 					auto_busy = false;
-					if (!ok) auto_dirty = true;
-					if (auto_dirty) scheduleAutoSave ();
-				});
-			};
-			r.onerror = function () {
-				auto_busy = false;
-				auto_dirty = true;
-			};
-			r.readAsArrayBuffer ( blob );
+					auto_dirty = true;
+				};
+				r.readAsArrayBuffer ( blob );
+			});
 		}
 
 		function askAutoRestore ( rec ) {
@@ -633,8 +827,16 @@
 					auto_on = true;
 					return ;
 				}
-				askAutoRestore ( rec );
-			});
+				/* [新增] 重新整理前就在多軌模式：直接還原並留在多軌，不再詢問（不是從多軌離開才問） */
+				if (mtFlagGet ()) {
+					LoadSessionBuffer ( rec.buf, zhUI () ? '自動儲存' : 'Autosave' );
+					auto_on = true;
+					return ;
+				}
+				/* [修改] 重新整理前人在單軌：不再詢問，背景靜默還原專案資料（留在單軌，並接回正在編輯的片段） */
+				LoadSessionBuffer ( rec.buf, '', true, typeof rec.edit === 'number' ? rec.edit : -1 );
+				auto_on = true;
+				});
 		}
 
 		d.addEventListener ('visibilitychange', function () {
@@ -643,7 +845,7 @@
 				runAutoSave ();
 			}
 		});
-		w.setTimeout ( autoRestoreCheck, 2000 );
+		w.setTimeout ( autoRestoreCheck, mtFlagGet () ? 300 : 2000 );		// [修改] 要直接回多軌時提早做，畫面不會先閃過單軌
 
 		function LoadSessionFiles ( files ) {
 			return !!(app.amss &&
@@ -856,6 +1058,9 @@
 			lanes = el.getElementsByClassName ('pk_mt_lanes')[0];
 			empty_el = el.getElementsByClassName ('pk_mt_empty')[0];
 			region_el = el.getElementsByClassName ('pk_mt_region')[0];
+			region_vis = d.createElement ('div');		// [新增]
+			region_vis.className = 'pk_mt_region_vis';
+			main.insertBefore ( region_vis, region_el.nextSibling );
 			playhead = el.getElementsByClassName ('pk_mt_playhead')[0];
 			marker_el = el.getElementsByClassName ('pk_mt_marker')[0];
 			if (app.mrk) app.mrk.mt (main, ruler, function () { return px_per_sec; }, function () { return on; });
@@ -877,6 +1082,10 @@
 			bindDown ( main, mainDown );
 			buildClipContext ();
 			main.addEventListener ('contextmenu', function ( e ) {
+				if (w.performance.now () - env_rc_time < 800) {		// [新增] 右鍵刪除波封點後，不開右鍵選單
+					e.preventDefault ();
+					return ;
+				}
 				if (!hasClips ()) return ;
 				if (skip_context) {
 					skip_context = false;
@@ -895,6 +1104,7 @@
 
 			attachToolbarButton ();
 			attachBeatToolbar ();
+			attachToolButton ();		// [新增]
 			render ();
 		}
 
@@ -1018,6 +1228,80 @@
 			updateBeatUI ();
 		}
 
+		/* ========== [新增] 拖曳工具：手型／選取 ==========
+		 * 手型（預設）：左鍵拖曳＝移動畫面；Shift＋拖曳＝選取範圍。
+		 * 選取：左鍵拖曳＝選取範圍；Shift＋拖曳＝手型。
+		 * 尺規上一律是選取範圍；右鍵拖曳一律是移動畫面；選取模式下，clip 頂端 14px 仍可拖曳移動 clip。 */
+		var CLIP_GRIP_PX = 14;
+
+		function attachToolButton () {
+			try { if (w.localStorage.getItem ('pk_mt_tool') === 'select') mt_tool = 'select'; } catch (e) {}
+			try { var wm = w.localStorage.getItem ('pk_mt_wheel'); if (wm === 'h' || wm === 'z') mt_wheel = wm; } catch (e) {}
+			var reset = app.el.getElementsByClassName ('pk_zoom_reset')[0];
+			if (reset && reset.parentNode) {
+				btn_tool = d.createElement ('button');
+				btn_tool.type = 'button';
+				btn_tool.tabIndex = -1;
+				btn_tool.className = 'pk_btn pk_mt_tool';
+				btn_tool.onclick = function ( e ) {
+					e.stopPropagation ();
+					setTool ( mt_tool === 'select' ? 'hand' : 'select' );
+					this.blur ();
+				};
+				reset.parentNode.insertBefore ( btn_tool, reset.nextSibling );
+			}
+			syncToolUI ();
+		}
+
+		function syncToolUI () {
+			var sel = mt_tool === 'select';
+			app.el.classList[sel ? 'add' : 'remove'] ('pk_mt_tool_sel');
+			if (!btn_tool) return ;
+			var tip = sel
+				? tL ('mt.tool.select_tip', '選取：拖曳選取範圍（Shift＋拖曳＝手型）', 'Select: drag to select a range (Shift+drag = Hand)')
+				: tL ('mt.tool.hand_tip', '手型：拖曳移動畫面（Shift＋拖曳＝選取範圍）', 'Hand: drag to pan (Shift+drag = Select range)');
+			btn_tool.textContent = sel ? 'I' : '\u270B';
+			btn_tool.classList[sel ? 'add' : 'remove'] ('on');
+			btn_tool.setAttribute ('aria-pressed', sel ? 'true' : 'false');
+			btn_tool.setAttribute ('aria-label', tip);
+			addTip ( btn_tool, tip );
+		}
+
+		function setTool ( val ) {
+			val = val === 'select' ? 'select' : 'hand';
+			if (val === mt_tool) {
+				syncToolUI ();
+				return true;
+			}
+			mt_tool = val;
+			try { w.localStorage.setItem ('pk_mt_tool', val); } catch (e) {}
+			syncToolUI ();
+			app.fireEvent ('DidMtTool', val);
+			return true;
+		}
+
+		/* [新增] 滾輪模式：上下滾動 → 左右滾動 → 縮放 → 回到上下滾動（Ctrl＋滾輪＝縮放、Alt＋滾輪＝音軌高度，不受影響） */
+		function setWheel ( val ) {
+			val = val === 'h' || val === 'z' ? val : 'v';
+			mt_wheel = val;
+			try { w.localStorage.setItem ('pk_mt_wheel', val); } catch (e) {}
+			app.fireEvent ('DidMtWheel', val);
+			return true;
+		}
+
+		function cycleWheel () {
+			return setWheel ( mt_wheel === 'v' ? 'h' : (mt_wheel === 'h' ? 'z' : 'v') );
+		}
+
+		/* 這次按下要不要當「選取範圍」：選取工具且沒按 Shift，或手型工具且按著 Shift。尺規上永遠是選取 */
+		function useSelectDrag ( e ) {
+			return isRulerEvent ( e ) || ((mt_tool === 'select') !== !!e.shiftKey);
+		}
+
+		function clipGrip ( e, ce ) {
+			return e.clientY - ce.getBoundingClientRect ().top < CLIP_GRIP_PX;
+		}
+
 		function showBpmRange () {
 			if (!bpm_input || bpm_range) return ;
 			bpm_range = d.createElement ('div');
@@ -1116,6 +1400,52 @@
 			btn_toggle.classList[editing ? 'add' : 'remove'] ('pk_back');
 		}
 
+		/* [新增] 單軌 ⇄ 多軌 波封同步：以 clip.env 為唯一來源。
+		 * 兩邊的時間座標相同（音檔來源秒數），所以不用換算。
+		 * 進單軌：clip.env → envui 的控制點；離開單軌：envui 的控制點 → clip.env（自動寫回，可復原）。 */
+		function envToSingle ( clip ) {
+			var ui = app.envui;
+			if (!clip || !ui || !ui.restore || !clip.env || !clip.env.length) return ;
+			ui.restore ({
+				p: clip.env.map ( function ( x ) { return [ x.time, x.val ]; } ),
+				u: clip.env_off ? 0 : 1,
+				l: 1
+			});
+		}
+
+		function envFromSingle () {
+			var ui = app.envui, clip = editing_clip && findClip ( editing_clip );
+			if (!ui || !ui.serialize || !clip) return ;
+			var rec = ui.serialize ();
+			var next = rec ? rec.p.map ( function ( a ) { return {time: a[0], val: a[1]}; } ) : null;
+			var off = rec ? !rec.u : false;
+			/* serialize 會四捨五入（時間 4 位、增益 5 位），比對時把原本的也照同樣方式處理，才不會每次來回都多一筆復原紀錄 */
+			var cur = clip.env && clip.env.length ? clip.env.map ( function ( x ) { return {time: +x.time.toFixed ( 4 ), val: +x.val.toFixed ( 5 )}; } ) : null;
+			if (JSON.stringify ( next ) === JSON.stringify ( cur ) && off === !!clip.env_off) return ;	// 沒變就不推復原紀錄
+			var prev = cloneState ();
+			clip.env = next;
+			clip.env_off = off;
+			if (clip.env) fixEnv ( clip );
+			commitEnv ( prev, tL ('mt.desc.env_edit', '編輯波封', 'Edit Envelope') );
+		}
+
+		/* [新增] 決定「切到單軌」要開哪個片段（由上而下依序）：
+		 * 1. 目前選取的片段  2. 選取軌道上、播放游標所在的片段
+		 * 3. 選取軌道上時間最前的片段  4. 上次編輯的片段  5. 第一個片段 */
+		function pickClipForSingle () {
+			var c = selected_clip && findClip ( selected_clip );
+			if (c) return c;
+			var best = null, i;
+			for (i = 0; i < clips.length; ++i) {
+				c = clips[i];
+				if (c.track !== selected_track || isMissingBuf ( c.buffer )) continue;
+				if (cursor >= c.start && cursor < clipEnd ( c )) return c;
+				if (!best || c.start < best.start) best = c;
+			}
+			var fb = (editing_clip && findClip ( editing_clip )) || clips[0] || null;
+			return best || (fb && !isMissingBuf ( fb.buffer ) ? fb : null);
+		}
+
 		function Toggle ( force, skip_import ) {
 			var was_on = IsOn ();
 			var next = force === undefined ? !was_on : !!force;
@@ -1124,11 +1454,14 @@
 			if (next && !was_on && !skip_import) {
 				importEngineAudio ();
 				syncEditingClip ();
+				envFromSingle ();		// [新增] 單軌的波封自動寫回片段
 			}
 
 			on = next;
-			if (!on) env_edit = false;		// [新增] 離開多軌就結束波封編輯
+			mtFlagSet ( on );		// [新增]
+			if (!on) { env_edit = false; app.el.classList.remove ('pk_mt_envedit'); }		// [新增] 離開多軌就結束波封編輯
 			app.el.classList[on ? 'add' : 'remove'] ('pk_mt_on');
+			app.fireEvent ('DidMtWheel', mt_wheel);		// [新增] 讓左下角滾輪鈕換成多軌／單軌的外觀
 			if (btn_toggle) btn_toggle.classList[on ? 'add' : 'remove'] ('pk_act');
 
 			if (!on) {
@@ -1163,7 +1496,21 @@
 			}
 			updateToggleLabel ();
 			if (on) app.fireEvent ('RequestResize');
-			else refreshEditorView ();
+			else {
+				refreshEditorView ();
+				/* [新增] 從多軌切回單軌時若單軌沒有東西可編輯（例如重新整理後直接還原多軌），
+				 * 自動把選取的片段（沒選就第一個）載入單軌，避免看到空白畫面 */
+				/* [修改] 原本只在「單軌沒東西」時才載入；現在按鈕／E 鍵（force 未指定）切回單軌時，
+				 * 一律依 pickClipForSingle() 開啟選取的片段，不再沿用上次編輯的片段。
+				 * 與單軌目前片段相同就不重載（保留編輯狀態）；程式內部呼叫 Toggle(false) 維持舊行為。 */
+				if (was_on && !opening_single && clips.length && (force === undefined || !editing_clip)) {
+					var pick = pickClipForSingle ();
+					if (pick && (pick.id !== editing_clip || !findClip ( editing_clip ))) {
+						opening_single = true;
+						try { loadClip ( pick ); } finally { opening_single = false; }
+					}
+				}
+			}
 		}
 
 		function syncScroll () {
@@ -1178,6 +1525,7 @@
 				fireZoom ();
 			}
 			requestBeatGrid ();
+			scheduleWaveRefresh ();		// [新增] 捲動後補畫新進入畫面的波形
 		}
 
 		function syncTrackScroll () {
@@ -2219,6 +2567,33 @@
 			return end - start > 0.005 ? [start, end] : null;
 		}
 
+		/* [新增] 同軌 clip 不重疊：找出離 want 最近、放得下整個 clip 的空位起點。
+		 * 沒有重疊就原樣回傳；最後一個 clip 後面一定有空位，所以一定找得到。 */
+		function freeStartFor ( clip, want ) {
+			var len = clipLen ( clip );
+			var eps = 0.005;
+			var others = [];
+			for (var i = 0; i < clips.length; ++i)
+				if (clips[i] !== clip && clips[i].track === clip.track) others.push ( clips[i] );
+			var hit = false;
+			for (i = 0; i < others.length; ++i)
+				if (Math.min (want + len, clipEnd ( others[i] )) - Math.max (want, others[i].start) > eps) { hit = true; break; }
+			if (!hit) return want;
+			others.sort (function ( a, b ) { return a.start - b.start; });
+			var best = null;
+			var cursor = 0;
+			for (i = 0; i < others.length; ++i) {
+				if (others[i].start - cursor >= len - eps) {
+					var c = Math.max (cursor, Math.min (want, others[i].start - len));
+					if (best === null || Math.abs (c - want) < Math.abs (best - want)) best = c;
+				}
+				cursor = Math.max (cursor, clipEnd ( others[i] ));
+			}
+			var tail = Math.max (want, cursor);
+			if (best === null || Math.abs (tail - want) < Math.abs (best - want)) best = tail;
+			return best;
+		}
+
 		function cleanXfades () {
 			var keep = {};
 			for (var i = 0; i < clips.length; ++i)
@@ -2402,6 +2777,13 @@
 			ce.style.left = ((clip.start * px_per_sec) >> 0) + 'px';
 			ce.style.width = cw + 'px';
 			placeFadeHandles ( ce, clip, cw );
+			/* [新增] 縮放手勢進行中只重排、不重畫：波形畫布依比例拉伸，放開後 render () 會用新倍率重畫 */
+			var cv = ce._cv;
+			if (cv && cv._win && cv._win.cw !== cw) {
+				var k = cw / cv._win.cw;
+				cv.style.left = (cv._win.x0 * k) + 'px';
+				cv.style.width = ((cv._win.x1 - cv._win.x0) * k) + 'px';
+			}
 		}
 
 		function renderClip ( clip ) {
@@ -2426,8 +2808,10 @@
 			ce.style.setProperty ('--mt-br', tc[2]);
 
 			var label = d.createElement ('span');
-			label.textContent = clip.name || 'Audio';
-			label.title = clip.name || 'Audio';
+			var clip_miss = isMissingBuf ( clip.buffer );
+			label.textContent = (clip_miss ? '⚠ ' : '') + (clip.name || 'Audio');
+			label.title = clip_miss ? tL ('mt.clip_missing_tip', '素材未連結（檔案 → 連結缺少的素材）', 'Source not linked (File → Link missing media)') : (clip.name || 'Audio');
+			if (clip_miss) ce.className += ' pk_mt_clip_miss';
 			if (cw < 28) label.style.display = 'none';
 
 			var canvas = d.createElement ('canvas');
@@ -2458,7 +2842,9 @@
 			lane.appendChild ( ce );
 			clip_els[clip.id] = ce;
 
-			drawWave ( clip, canvas, cw, ch, tc );
+			ce._cv = canvas;
+			ce._tone = tc;
+			drawClipWave ( clip, ce, canvas, cw, ch, tc );		// [修改] 原本 drawWave：寬度上限 1000px 再被拉伸，放大後會糊
 			bindClipDrag ( ce, clip );
 			ce.ondblclick = function ( e ) {
 				e.preventDefault ();
@@ -2562,7 +2948,11 @@
 
 			var E = envLib ();
 			var on = clipEnvOn ( clip );
-			var col = on ? '#ffd646' : '#8a939c';
+			/* [修改] 顏色與單軌一致：只有「編輯中的片段且套用波封」是黃色；停止編輯、其他片段、原音（停用）一律灰色 */
+			var act = on && edit;
+			var col = act ? '#ffd646' : '#8a939c';
+			var lw = act ? 2 : 1.5;
+			var fillc = act ? 'rgba(255,214,70,.14)' : 'rgba(138,147,156,.08)';
 			var a = clipIn ( clip );
 			var b = clipOut ( clip );
 			var out = '';
@@ -2601,9 +2991,9 @@
 				for (i = xs.length - 1; i >= 0; --i)
 					back += 'L' + xs[i].toFixed (1) + ' ' + (mid + envP ( vs[i] ) * half).toFixed (1);
 
-				out += '<path d="' + top + back + 'Z" fill="' + (on ? 'rgba(255,214,70,.10)' : 'rgba(138,147,156,.08)') + '"/>';
-				out += '<path d="' + top + '" stroke="' + col + '" stroke-width="1.5" fill="none" stroke-linejoin="round"/>';
-				out += '<path d="' + bot + '" stroke="' + col + '" stroke-width="1.5" fill="none" stroke-linejoin="round"/>';
+				out += '<path d="' + top + back + 'Z" fill="' + fillc + '"/>';
+				out += '<path d="' + top + '" stroke="' + col + '" stroke-width="' + lw + '" fill="none" stroke-linejoin="round"/>';
+				out += '<path d="' + bot + '" stroke="' + col + '" stroke-width="' + lw + '" fill="none" stroke-linejoin="round"/>';
 
 				if (edit)
 					for (i = 0; i < env.length; ++i) {
@@ -2698,6 +3088,7 @@
 				e.preventDefault ();
 				e.stopPropagation ();
 				rc_eat = true;
+				env_rc_time = w.performance.now ();		// 要在 removeEnvPoint 之前設定
 				removeEnvPoint ( clip, svg, pt );
 			});
 			svg.addEventListener ('mouseup', function ( e ) {
@@ -2705,7 +3096,11 @@
 			});
 			svg.addEventListener ('contextmenu', function ( e ) {
 				var p = envPos ( e, clip, svg );
-				if (p && envHit ( clip, svg, p.px, p.py )) { e.preventDefault (); e.stopPropagation (); }
+				// 點在控制點上、或剛右鍵刪完點：不開右鍵選單
+				if ((p && envHit ( clip, svg, p.px, p.py )) || w.performance.now () - env_rc_time < 800) {
+					e.preventDefault ();
+					e.stopPropagation ();
+				}
 			});
 
 			svg.addEventListener ('pointerdown', function ( e ) {
@@ -2810,6 +3205,7 @@
 
 		function toggleEnvEdit ( val ) {
 			env_edit = val === undefined ? !env_edit : !!val;
+			app.el.classList[env_edit ? 'add' : 'remove'] ('pk_mt_envedit');		// [新增] 供 CSS：編輯中的片段加亮、其他片段變淡
 			env_sel = env_hover = env_drag = null;
 			render ();
 			envState ();
@@ -2906,9 +3302,10 @@
 			return null;
 		}
 
-		function makeRegion ( start, end, loop ) {
+		function makeRegion ( start, end, loop, track ) {		// [修改] 新增 track：範圍屬於哪一軌（null＝全部軌道）
 			return {
 				id: 't',
+				track: track || null,
 				start: start,
 				end: end,
 				loop: !!loop,
@@ -2917,7 +3314,7 @@
 			};
 		}
 
-		function setRegion ( start, end, seek ) {
+		function setRegion ( start, end, seek, track ) {		// [修改] 新增 track；沒傳＝沿用目前範圍的軌道
 			var a = clampTime ( start );
 			var b = clampTime ( end );
 			if (b < a) {
@@ -2927,7 +3324,7 @@
 			}
 			if (b - a < 0.005) return clearRegion ();
 
-			region = makeRegion ( a, b, region && region.loop );
+			region = makeRegion ( a, b, region && region.loop, track === undefined ? (region && region.track) : track );
 			if (seek && !play) setCursorTime ( region.start );
 			else setMarkerTime ( region.start );
 			renderRegion ();
@@ -2959,14 +3356,31 @@
 
 		function clearRegionForClipClick ( clip, e ) {
 			if (!region) return false;
-			if (clip && clip.id !== selected_clip) {
+			if (clip && clip.id !== selected_clip && (!region.track || region.track === clip.track)) {		// [修改] 點到別軌的 clip 就清掉範圍
 				var at = timeFromEvent ( e );
 				if (at >= region.start && at < region.end) return false;
 			}
 			return clearRegion ();
 		}
 
-		function renderRegion () {
+		/* [新增] 色塊疊層跟著選取框的位置與大小 */
+		function syncRegionVis () {
+			if (!region_vis || !region_el) return ;
+			var rs = region_el.style;
+			var vs = region_vis.style;
+			vs.display = rs.display;
+			vs.left = rs.left;
+			vs.width = rs.width;
+			vs.top = rs.top;
+			vs.height = rs.height;
+		}
+
+		function renderRegion () {		// [修改] 原本的內容移到 renderRegionBox，這裡多同步色塊疊層
+			renderRegionBox ();
+			syncRegionVis ();
+		}
+
+		function renderRegionBox () {
 			if (!region_el) return ;
 			if (!region) {
 				region_el.style.display = 'none';
@@ -2981,6 +3395,16 @@
 			}
 
 			region_el.style.display = 'block';
+			/* [新增] 範圍綁定某一軌時，只畫在那一軌的高度；否則維持原本整個高度 */
+			var rtr = region.track && findTrack ( region.track );
+			if (rtr) {
+				region_el.style.top = (24 + trackTop ( rtr.id )) + 'px';
+				region_el.style.height = trackHeight ( rtr ) + 'px';
+			}
+			else {
+				region_el.style.top = '';
+				if (region_full_h) region_el.style.height = region_full_h + 'px';
+			}
 			region_el.style.left = ((start * px_per_sec) >> 0) + 'px';
 			region_el.style.width = Math.max (1, ((end - start) * px_per_sec) >> 0) + 'px';
 		}
@@ -3332,6 +3756,137 @@
 			}
 		}
 
+		/* ========== [新增] 視窗式波形（解決放大後波形變模糊）==========
+		 * 舊做法：整個片段只畫成最多 1000px 寬的畫布，再用 CSS 拉伸到片段寬度；放大越多越糊，高 DPI 螢幕也沒用裝置像素。
+		 * 新做法：只畫「畫面看得到的範圍（前後各多留半個畫面）」，畫布以裝置像素（上限 2 倍）繪製，
+		 * 位置用 left／width 對準；捲動到範圍外時由 scheduleWaveRefresh 補畫。 */
+		var wave_refresh_raf = 0;
+
+		function waveWindow ( ce, cw ) {
+			var vw = main && main.clientWidth ? main.clientWidth : 1000;
+			var left = parseFloat ( ce.style.left ) || 0;
+			var sl = main ? main.scrollLeft : 0;
+			var x0 = Math.max (0, Math.floor ( sl - left - vw * 0.5 ));
+			var x1 = Math.min (cw, Math.ceil ( sl - left + vw * 1.5 ));
+			if (x1 <= x0) {				// 片段整個在畫面外：先畫一小段，捲進來時再補
+				x0 = x1 >= cw ? Math.max (0, cw - 2) : 0;
+				x1 = Math.min (cw, x0 + 2);
+			}
+			return {x0: x0, x1: x1};
+		}
+
+		function drawClipWave ( clip, ce, canvas, cw, ch, tone ) {
+			var buffer = clip.buffer;
+			if (cw === undefined) cw = parseFloat ( ce.style.width ) || 64;
+			if (ch === undefined) ch = parseFloat ( ce.style.height ) || 60;
+			tone = tone || ce._tone || trackColor ( clip.track );
+
+			var win = waveWindow ( ce, cw );
+			var wcss = Math.max (1, win.x1 - win.x0);
+			var r = Math.min (w.devicePixelRatio || 1, 2);
+			if (wcss * r > 8192) r = 8192 / wcss;
+			var hcss = Math.max (22, ch - 8);
+			var pw = Math.max (1, Math.round ( wcss * r ));
+			var ph = Math.max (1, Math.round ( hcss * r ));
+
+			canvas.width = pw;
+			canvas.height = ph;
+			canvas.style.cssText = 'position:absolute;left:' + win.x0 + 'px;top:0;width:' + wcss + 'px;height:' + hcss + 'px';
+			canvas._win = {x0: win.x0, x1: win.x1, cw: cw};
+
+			var ctx = canvas.getContext ('2d', {alpha:false});
+			ctx.fillStyle = tone[0];
+			ctx.fillRect (0, 0, pw, ph);
+			ctx.fillStyle = tone[1];
+
+			var data = buffer.getChannelData (0);
+			var sr = buffer.sampleRate;
+			var from = Math.max (0, (clipIn ( clip ) * sr) >> 0);
+			var to = Math.min (data.length, (clipOut ( clip ) * sr) >> 0);
+			var len = Math.max (1, to - from);
+			var mid = ph >> 1;
+			var peaks = null;
+			var spp = len / Math.max (1, cw) / r;		// 每個「裝置像素」對應幾個取樣
+
+			if (spp >= wave_peak_step) peaks = getWavePeaks ( buffer );
+
+			for (var i = 0; i < pw; ++i) {
+				var s0 = from + ((win.x0 + i / r) / cw) * len;
+				var s1 = from + ((win.x0 + (i + 1) / r) / cw) * len;
+				var off = Math.max (from, Math.min (to - 1, s0 >> 0));
+				var end = Math.max (off + 1, Math.min (to, s1 >> 0));
+				var max = 0;
+				var min = 0;
+
+				if (peaks) {
+					var last = peaks.max.length - 1;
+					var p0 = Math.min (last, (off / wave_peak_step) >> 0);
+					var p1 = Math.min (last, ((end - 1) / wave_peak_step) >> 0);
+					for (var p = p0; p <= p1; ++p) {
+						if (peaks.max[p] > max) max = peaks.max[p];
+						if (peaks.min[p] < min) min = peaks.min[p];
+					}
+				}
+				else {
+					// 多取一個取樣點：放到很大時，相鄰兩點之間會連成線，不會變成一顆一顆的點
+					var stop = Math.min (to - 1, end);
+					var stride = Math.max (1, Math.ceil ( (stop - off) / 16 ));
+					for (var j = off; j <= stop; j += stride) {
+						var v = data[j] || 0;
+						if (v > max) max = v;
+						else if (v < min) min = v;
+					}
+				}
+				ctx.fillRect (i, mid - max * mid, 1, Math.max (1, (max - min) * mid));
+			}
+
+			/* [新增] 缺檔的占位：灰色斜線（只表示「這裡有素材，但還沒連結」，不是真波形） */
+			if (isMissingBuf ( buffer )) {
+				ctx.save ();
+				ctx.fillStyle = 'rgba(128,128,128,.28)';
+				ctx.fillRect (0, 0, pw, ph);
+				ctx.strokeStyle = 'rgba(200,200,200,.35)';
+				ctx.lineWidth = Math.max (1, r);
+				var gap = 12 * r;
+				ctx.beginPath ();
+				for (var hx = -ph; hx < pw; hx += gap) { ctx.moveTo (hx, ph); ctx.lineTo (hx + ph, 0); }
+				ctx.stroke ();
+				ctx.restore ();
+			}
+
+			if (clip.fi || clip.fo) {
+				ctx.save ();
+				ctx.translate ( -win.x0 * r, 0 );
+				drawClipFades ( ctx, clip, cw * r, ph );
+				ctx.restore ();
+			}
+		}
+
+		/* 捲動後：還在可見範圍內的片段，若畫布涵蓋不到目前畫面，就用新位置重畫 */
+		function scheduleWaveRefresh () {
+			if (wave_refresh_raf || !main) return ;
+			wave_refresh_raf = w.requestAnimationFrame (function () {
+				wave_refresh_raf = 0;
+				if (!main) return ;
+				var vw = main.clientWidth;
+				var sl = main.scrollLeft;
+				for (var id in clip_els) {
+					var ce = clip_els[id];
+					var cv = ce && ce._cv;
+					var clip = findClip ( id );
+					if (!cv || !cv._win || !clip) continue;
+					var cw = parseFloat ( ce.style.width ) || 0;
+					if (cv._win.cw !== cw) continue;			// 縮放手勢進行中，等放開後整個重畫
+					var left = parseFloat ( ce.style.left ) || 0;
+					var nx0 = Math.max (0, sl - left);
+					var nx1 = Math.min (cw, sl - left + vw);
+					if (nx1 <= nx0) continue;					// 不在畫面內
+					if (cv._win.x0 <= nx0 && cv._win.x1 >= nx1) continue;
+					drawClipWave ( clip, ce, cv );
+				}
+			});
+		}
+
 		function drawWave ( clip, canvas, w, h, tone ) {
 			var buffer = clip.buffer;
 			var pw = w !== undefined ? w : canvas.parentNode.offsetWidth;
@@ -3504,16 +4059,20 @@
 				focusMain ();
 				if (!e._touch || drag_mode) e.preventDefault ();
 				e.stopPropagation ();
+				/* [修改] 依「手型／選取」工具與 Shift 決定：畫選取範圍、移動畫面、或（已選取的 clip）移動 clip */
+				var pick_cb = e.shiftKey ? function () { selectClip ( clip ); } : function ( ev ) {
+					setClickTime ( snapTime ( timeFromEvent ( ev || e ), ev || e ), false );
+					clearRegionForClipClick ( clip, ev || e );
+					selectClip ( clip );
+				};
+				var range_done = function () { selectClip ( clip ); };		// [新增] 範圍拖完後選取這個 clip，效果才會只套用在範圍內的這一段
 				if (!drag_mode && selected_clip !== clip.id) {
-					if (e.shiftKey) {
-						selectClip ( clip );
-						return ;
-					}
-					return startRangeSelect ( e, function ( ev ) {
-						setClickTime ( snapTime ( timeFromEvent ( ev || e ), ev || e ), false );
-						clearRegionForClipClick ( clip, ev || e );
-						selectClip ( clip );
-					});
+					return useSelectDrag ( e )
+						? startRangeSelect ( e, pick_cb, false, range_done )
+						: startHandDrag ( e, pick_cb );
+				}
+				if (!drag_mode && useSelectDrag ( e ) && !clipGrip ( e, ce )) {
+					return startRangeSelect ( e, pick_cb, true, range_done );
 				}
 
 				down_x = e.clientX;
@@ -3542,11 +4101,15 @@
 
 			function startClipTouchSelect ( e, clip ) {
 				e.stopPropagation ();
-				return startRangeSelect ( e, function ( ev ) {
+				var cb = function ( ev ) {
 					setCursorTime ( snapTime ( timeFromEvent ( ev ), ev ) );
 					clearRegionForClipClick ( clip, ev );
 					selectClip ( clip );
-				});
+				};
+				/* [修改] 觸控也依工具模式：手型＝拖曳移動畫面，選取＝橫向拖曳選範圍 */
+				return useSelectDrag ( e )
+					? startRangeSelect ( e, cb, false, function () { selectClip ( clip ); } )
+					: startHandDrag ( e, cb );
 			}
 
 			function startTrimView () {
@@ -3561,7 +4124,7 @@
 				trim_redraw = w.requestAnimationFrame (function () {
 					trim_redraw = 0;
 					if (!trim_canvas) return ;
-					drawWave ( clip, trim_canvas );
+					drawClipWave ( clip, ce, trim_canvas );		// [修改] 配合視窗式波形
 				});
 			}
 
@@ -3642,6 +4205,8 @@
 				clip.start = Math.max (0, ns);
 				last_ns = ns_raw;
 				publishDuration ();
+				/* [新增] 拖曳中可以跨過別的 clip；若放開會重疊（且沒按 Alt），先把它變淡，提示放開後會吸附到空位 */
+				ce.style.opacity = (!e.altKey && Math.abs (freeStartFor ( clip, clip.start ) - clip.start) > 0.001) ? '0.55' : '';
 				ce.style.transform = 'translate3d(' +
 					(((clip.start - old_start) * px_per_sec) >> 0) +
 					'px,0,0)';
@@ -3653,9 +4218,19 @@
 				clearActiveDrag ( up );
 				ce.classList.remove ('pk_drag');
 				ce.style.transform = '';
+				ce.style.opacity = '';
 				ce.style.willChange = '';
 				clearTrimView ();
 				app.ui.InteractionHandler.forceUnset ('multitrack');
+
+				/* [新增] 移動放開時：同軌 clip 不可重疊，吸附到最近的空位；按住 Alt 放開則允許重疊（拿來做交叉淡化） */
+				if (did_move && !drag_mode && !(e && e.altKey)) {
+					var fs = freeStartFor ( clip, clip.start );
+					if (Math.abs (fs - clip.start) > 0.0005) {
+						clip.start = Math.max (0, fs);
+						publishDuration ();
+					}
+				}
 
 				if (did_move && (
 					Math.abs (clip.start - old_start) > 0.001 ||
@@ -3820,7 +4395,40 @@
 			e.stopPropagation ();
 			if (!hasClips ()) return ;
 
-			if (info.pinch) {
+			/* [新增] Alt＋滾輪：垂直縮放（音軌高度）；往上滾放大、往下滾縮小，和水平縮放方向一致 */
+			if (e.altKey && !info.pinch) {
+				wheel_zoom_delta = 0;
+				var dy = info.y || info.x;
+				var tnow = e.timeStamp || w.performance.now ();
+				if (!dy || tnow - throttle_wheel_v < 30) return ;
+				throttle_wheel_v = tnow;
+				var ratio = main ? main.scrollTop / row_h : 0;		// 保持目前看到的音軌位置
+				row_h = Math.max (min_track_h, Math.min (ROW_H_MAX, row_h * app.wheelZoomFactor ( dy * 0.8 )));
+				render ();
+				if (main) main.scrollTop = ratio * row_h;
+				fireZoom ();
+				return ;
+			}
+
+			/* [新增] 依滾輪模式重新分配：'h'＝滾輪左右、Shift 上下；'z'＝滾輪縮放、Shift 左右；'v'＝原本行為 */
+			var zoom_wheel = false;
+			if (!info.pinch) {
+				if (mt_wheel === 'h') {
+					if (e.shiftKey) {
+						info.y = info.x || info.y;
+						info.x = 0;
+					}
+					else if (Math.abs ( info.y ) > Math.abs ( info.x )) {
+						info.x = info.y;
+						info.y = 0;
+					}
+				}
+				else if (mt_wheel === 'z' && !e.shiftKey && Math.abs ( info.y ) > Math.abs ( info.x )) {
+					zoom_wheel = true;
+				}
+			}
+
+			if (info.pinch || zoom_wheel) {		// [修改] 原本只有 info.pinch
 				var now = e.timeStamp || w.performance.now ();
 				if (now - throttle_wheel > 180) wheel_zoom_delta = 0;
 				var y = zeroZoomFlip ( info.y, wheel_zoom_delta );
@@ -4107,7 +4715,8 @@
 
 		function mainDown ( e ) {
 			if (e.button === 2 || e.which === 3) return startPanDrag ( e );
-			return startRangeSelect ( e );
+			if (useSelectDrag ( e )) return startRangeSelect ( e );		// [修改] 原本一律選取範圍
+			return startHandDrag ( e );								// [新增] 手型
 		}
 
 		function startPanDrag ( e ) {
@@ -4151,9 +4760,9 @@
 			return false;
 		}
 
-		function startRangeSelect ( e, click_cb ) {
+		function startRangeSelect ( e, click_cb, force, drag_cb ) {		// [修改] 新增 force（已選取的 clip 也能開始選範圍）、drag_cb（範圍拖完後呼叫）
 			if (!hasClips ()) return ;
-			if (!canRangeSelect ( e )) return ;
+			if (force ? (e.button !== undefined && e.button !== 0) : !canRangeSelect ( e )) return ;
 
 			focusMain ();
 			if (!e._touch) e.preventDefault ();
@@ -4195,7 +4804,7 @@
 				}
 				ev.preventDefault ();
 				last = snapTime ( timeFromEvent ( ev ), ev, null, 1 );
-				setRegion ( start, last );
+				setRegion ( start, last, false, track );		// [修改] 範圍綁定起點所在的軌道（尺規上拖曳＝null＝全部軌道）
 				edgePan ( ev, edgeDirFromEvent ( ev ), move );
 			}
 
@@ -4206,9 +4815,10 @@
 				if (active) {
 					app.ui.InteractionHandler.forceUnset ('multitrack-region');
 					if (ev) last = snapTime ( timeFromEvent ( ev ), ev, null, 1 );
-					setRegion ( start, last, true );
+					setRegion ( start, last, true, track );
 					if (!region)
 						setClickTime ( start, seek_on_click );
+					else if (drag_cb) drag_cb ( ev || e );		// [新增]
 				}
 				else {
 					if (!ev) return ;
@@ -4217,6 +4827,74 @@
 						clearSelectedClip ( true );
 						clearRegion ();
 						setClickTime ( start, seek_on_click );
+					}
+				}
+				render ();
+			}
+		}
+
+		/* [新增] 手型拖曳（左鍵）：拖曳＝移動畫面；沒有拖動（只是點一下）時，行為和選取模式的點擊相同。
+		 * 觸控：空白處交給瀏覽器原生捲動；在 clip 上（touch-action: pan-y）只補橫向移動。 */
+		function startHandDrag ( e, click_cb ) {
+			if (!hasClips ()) return ;
+			if (!canRangeSelect ( e )) return ;
+
+			focusMain ();
+			if (!e._touch) e.preventDefault ();
+			e.stopPropagation ();
+			if (e.detail === 2) {
+				app.fireEvent ('RequestRegionSet');
+				return true;
+			}
+
+			var track = regionTrack ( e );
+			var start = snapTime ( timeFromEvent ( e ), e, null, 1 );
+			var is_touch = e._touch;
+			var manual = !is_touch || !!clipNodeFrom ( e.target );
+			var down_x = e.clientX;
+			var down_y = e.clientY;
+			var last_x = down_x;
+			var last_y = down_y;
+			var active = false;
+
+			if (track) selected_track = track;
+
+			var stop_drag = bindDrag ( e, move, up );
+			setActiveDrag ( up );
+
+			function move ( ev ) {
+				if (!active) {
+					if (Math.abs ( ev.clientX - down_x ) + Math.abs ( ev.clientY - down_y ) < 5) return ;
+					if (!app.ui.InteractionHandler.checkAndSet ('multitrack-pan')) {
+						up ( ev );
+						return ;
+					}
+					active = true;
+					main.classList.add ('pk_grabbing');
+				}
+				var dx = last_x - ev.clientX;
+				var dy = last_y - ev.clientY;
+				last_x = ev.clientX;
+				last_y = ev.clientY;
+				if (!manual) return ;
+				ev.preventDefault ();
+				panView ( dx, is_touch ? 0 : dy );
+			}
+
+			function up ( ev ) {
+				stop_drag ();
+				clearActiveDrag ( up );
+				if (active) {
+					main.classList.remove ('pk_grabbing');
+					app.ui.InteractionHandler.forceUnset ('multitrack-pan');
+				}
+				else {
+					if (!ev) return ;
+					if (click_cb) click_cb ( ev );
+					else {
+						clearSelectedClip ( true );
+						clearRegion ();
+						setClickTime ( start, false );
 					}
 				}
 				render ();
@@ -4276,7 +4954,19 @@
 			return list;
 		}
 
-		function addFiles ( file_list, track_id, start ) {
+		/* [新增] 這段時間在這一軌上有沒有和既有 clip 重疊 */
+		function trackOverlaps ( id, from, len ) {
+			for (var i = 0; i < clips.length; ++i) {
+				var c = clips[i];
+				if (c.track !== id) continue;
+				if (from < c.start + clipLen ( c ) - 0.001 && c.start < from + len - 0.001) return true;
+			}
+			return false;
+		}
+
+		/* [修改] 新增參數 avoid：單一檔案若會和目標軌道上的 clip 重疊，就改放到空白軌道，沒有空白軌道就在它下面新增一軌。
+		 * 拖放到指定軌道（avoid 不傳）維持原樣，仍可疊在一起做交叉淡化 */
+		function addFiles ( file_list, track_id, start, avoid ) {
 			if (!file_list || !file_list.length) return ;
 			if (LoadSessionFiles ( file_list )) return ;
 			var files = [];
@@ -4291,6 +4981,7 @@
 			var decoded = multi ? new Array ( files.length ) : null;
 			var added = 0;
 			var missing_track = false;
+			var new_track = false;		// [新增]
 			app.fireEvent ('WillDownloadFile');
 
 			files.forEach (function ( file, index ) {
@@ -4308,8 +4999,19 @@
 						done ();
 						return ;
 					}
+					var dest = track_id;		// [新增] 重疊時改放別軌
+					if (avoid && trackOverlaps ( track_id, start + (index * 0.1), buffer.duration )) {
+						var free = emptyTracks ()[0];
+						if (!free) {
+							free = makeTrack ( trackName ( file.name || 'Audio' ) );
+							tracks.splice ( trackIndex ( track_id ) + 1, 0, free );
+						}
+						dest = free.id;
+						selected_track = dest;
+						new_track = true;
+					}
 					clips.push ( makeClip (
-						track_id,
+						dest,
 						start + (index * 0.1),
 						buffer,
 						file.name || 'Audio'
@@ -4350,7 +5052,7 @@
 					render ();
 					restoreZoomScroll ( zoom );
 					app.fireEvent ('DidUpdateMultitrack');
-					OneUp (t('mt.msg.added') + ' ' + added + (multi ?
+					OneUp (t('mt.msg.added') + ' ' + added + (multi || new_track ?		// [修改]
 						' ' + t(added === 1 ? 'mt.msg.added_track' : 'mt.msg.added_tracks') :
 						' ' + t(added === 1 ? 'mt.msg.added_clip' : 'mt.msg.added_clips')));
 				}
@@ -4517,7 +5219,7 @@
 			var a = c;
 			var b = clipOut ( clip );
 			var hit = false;
-			if (region) {
+			if (region && (!region.track || region.track === clip.track)) {		// [修改] 綁定單軌的範圍只對那一軌的 clip 生效
 				var x = Math.max (a, region.start - clip.start + c);
 				var y = Math.min (b, region.end - clip.start + c);
 				if (y - x >= 0.005) {
@@ -4643,6 +5345,7 @@
 		function previewFx ( name, val ) {
 			var clip = selectedFxClip ();
 			if (!clip) return true;
+			if (blockMissing ( clip )) return true;
 			var hasSeek = val && val.seek !== undefined;
 			var seek = hasSeek ? val.seek / 1 : 0;
 			if (!(seek > 0)) seek = 0;
@@ -4668,7 +5371,7 @@
 			source.buffer = buffer;
 			source.loop = true;
 			source._pkSeek = seek;
-			analyser.fftSize = 1024;
+			analyser.fftSize = 4096;	/* [修改] 1024 → 4096，頻譜低頻解析度提高 4 倍（此分析器只用於頻譜顯示） */
 			wet.connect ( analyser );
 			dry.connect ( analyser );
 			analyser.connect ( ctx.destination );
@@ -4718,6 +5421,7 @@
 		function applyFx ( name, val ) {
 			var clip = selectedFxClip ();
 			if (!clip || !app.engine.GetFX) return true;
+			if (blockMissing ( clip )) return true;
 
 			stopFxPreview ( true );
 			Stop ();
@@ -4952,7 +5656,7 @@
 			return vals;
 		}
 
-		function Mixdown ( selection ) {
+		function Mixdown ( selection, only_track ) {		// [修改] 新增 only_track：只混這一軌
 			if (!clips.length) return null;
 
 			var ctx = audioCtx ();
@@ -4977,6 +5681,7 @@
 				var start = Math.max (from, clip.start);
 				var end = Math.min (to, clip.start + clipLen ( clip ));
 				if (!tr || gain <= 0 || end <= start) continue;
+				if (only_track && clip.track !== only_track) continue;		// [新增]
 
 				var off = ((start - from) * rate) >> 0;
 				var len = Math.min (left.length - off, ((end - start) * rate) >> 0);
@@ -5001,6 +5706,8 @@
 
 		function MixdownAsync ( selection, done ) {
 			if (!clips.length) return done ( null );
+			/* [新增] 有缺檔的片段：匯出時那一段是靜音，明確提醒（不阻擋） */
+			if (GetMissing ().length) OneUp (tL ('mt.msg.missing_mix', '注意：有片段的素材還沒連結，匯出時那些片段是靜音', 'Note: some clips are not linked yet and will be silent in the export'), 3200);
 
 			var Ctx = w.OfflineAudioContext || w.webkitOfflineAudioContext;
 			if (!Ctx) {
@@ -5086,9 +5793,10 @@
 					var part = clipRegionPart ( clip );
 					if (part.region) return copyClipBuffer ( part );
 				}
-				return Mixdown ([ region.start, region.end ]);
+				return Mixdown ([ region.start, region.end ], region.track || null);		// [修改]
 			}
 
+			if (clip && blockMissing ( clip )) return null;
 			if (clip) return copyClipBuffer ({
 				buffer: clip.buffer,
 				in: clipIn ( clip ),
@@ -5101,6 +5809,7 @@
 
 		function GetFxBuffer () {
 			var clip = findClip ( selected_clip );
+			if (clip && blockMissing ( clip )) return null;
 			return clip ? copyClipBuffer ( clipRegionPart ( clip ) ) : null;
 		}
 
@@ -5136,7 +5845,7 @@
 		function addURL ( url, name ) {
 			fetchBlob ( url, function ( blob ) {
 				blob.name = fileName ( url, name );
-				addFiles ( [ blob ], selected_track || (tracks[0] && tracks[0].id), marker );
+				addFiles ( [ blob ], selected_track || (tracks[0] && tracks[0].id), marker, true );		// [修改] 加 true
 			}, function () {
 				OneUp (t('mt.msg.load_audio_fail'), 1200);
 			});
@@ -5335,11 +6044,19 @@
 			reader.readAsArrayBuffer ( file );
 		}
 
+		/* [新增] 解碼成功後把「原始檔位元組」登記到這個緩衝（amss-format.js 的 audioSrc），存專案時就不必存解碼後的取樣 */
+		function noteSrc ( buffer, bytes ) {
+			try { PKAE._deps.audioSrc && bytes && PKAE._deps.audioSrc.set ( buffer, { bytes: bytes, kind: 1 }); } catch (e) {}
+		}
+
 		function decodeMp3Buffer ( arr, ok, bad ) {
 			var called = false;
+			var keep = null;
+			try { keep = arr.slice (0); } catch (e) {}		// decodeAudioData 會把傳入的 ArrayBuffer 清空，先留一份
 			var done = function ( buffer ) {
 				if (called) return ;
 				called = true;
+				noteSrc ( buffer, keep );
 				ok ( buffer );
 			};
 			var fail = function () {
@@ -5376,8 +6093,12 @@
 				}
 			};
 
-			var ret = ctx.decodeAudioData ( arr.slice (0), done, tryAiff );
-			if (ret && ret.then) ret.then (done).catch (tryAiff);
+			var native_ok = function ( buffer ) {		// 瀏覽器原生解碼成功（AIFF 是自己解的，不登記）
+				if (!called) noteSrc ( buffer, arr );
+				done ( buffer );
+			};
+			var ret = ctx.decodeAudioData ( arr.slice (0), native_ok, tryAiff );
+			if (ret && ret.then) ret.then (native_ok).catch (tryAiff);
 		}
 
 		function strAt ( data, off, len ) {
@@ -5482,6 +6203,7 @@
 		}
 
 		function loadClip ( clip ) {
+			if (blockMissing ( clip )) return ;		// [新增] 缺檔的片段不能開到單軌編輯
 			var buffer = clip.buffer;
 			var wv = app.engine.wavesurfer;
 			var clip_id = clip.id;
@@ -5492,8 +6214,11 @@
 				});
 
 			Stop ();
-			Toggle ( false );
+			var was_open = opening_single;	// [修改] 載入片段自己的 Toggle(false) 不要再觸發自動載入
+			opening_single = true;
+			try { Toggle ( false ); } finally { opening_single = was_open; }
 			editing_clip = clip_id;
+			scheduleAutoSave ();	// [新增] 讓「正在編輯哪個片段」也被存進自動儲存
 			updateToggleLabel ();
 			app.engine.is_ready = true;
 			wv.loadDecodedBuffer ( buffer );
@@ -5515,6 +6240,7 @@
 			wv.getWaveEl().style.opacity = '1';
 			app.fireEvent ('DidLoadFile');
 			app.fireEvent ('DidUpdateLen', wv.getDuration ());
+			envToSingle ( clip );		// [新增] DidLoadFile 會清掉控制點，所以在它之後把片段的波封帶進單軌
 			app.fireEvent ('RequestSeekTo', 0);
 			app.fireEvent ('RequestResize');
 			wv.drawBuffer ();
@@ -5583,7 +6309,7 @@
 			var meter_l = ctx.createAnalyser ();
 			var meter_r = ctx.createAnalyser ();
 			var master = ctx.createGain ();
-			analyser.fftSize = logFrequencies () ? 1024 : 256;
+			analyser.fftSize = logFrequencies () ? 4096 : 256;	/* [修改] 1024 → 4096 */
 			meter_l.fftSize = meter_r.fftSize = 2048;
 			master.gain.value = master_vol;
 			master.connect ( analyser );
@@ -5726,8 +6452,8 @@
 			var stamp = w.performance.now ();
 			var freq = null;
 			if (logFrequencies ()) {
-				if (play.analyser.fftSize !== 1024) {
-					play.analyser.fftSize = 1024;
+				if (play.analyser.fftSize !== 4096) {	/* [修改] 1024 → 4096 */
+					play.analyser.fftSize = 4096;
 					play.freq = null;
 				}
 				if (!play.freq)
@@ -5888,7 +6614,9 @@
 			height = trackerHeight ( height );
 			if (playhead) playhead.style.height = height + 'px';
 			if (marker_el) marker_el.style.height = height + 'px';
-			if (region_el) region_el.style.height = height + 'px';
+			region_full_h = height;		// [新增]
+			if (region_el && !(region && region.track)) region_el.style.height = height + 'px';		// [修改] 綁定單軌時高度由 renderRegion 決定
+			syncRegionVis ();		// [新增]
 		}
 
 		function trackerHeight ( height ) {
@@ -6004,12 +6732,23 @@
 			}
 
 			if (type === 'h') {
-				zoomTo ( px_per_sec * (val < 0 ? 1.25 : 0.8) );
+				/* [修改] 以游標（播放線）位置為中心縮放；游標不在目前畫面內才退回以畫面中央為中心 */
+				var zf = val < 0 ? 1.25 : 0.8;
+				if (main && main.clientWidth) {
+					var zt = play ? playingCursor () : cursor;
+					var zl = main.scrollLeft / px_per_sec;
+					var zv = main.clientWidth / px_per_sec;
+					if (zt >= zl && zt <= zl + zv) {
+						zoomTo ( px_per_sec * zf, zt, (zt - zl) / zv );
+						return ;
+					}
+				}
+				zoomTo ( px_per_sec * zf );
 				return ;
 			}
 
 			if (type === 'v') {
-				row_h = Math.max (min_track_h, Math.min (130, row_h * (val < 0 ? 1.15 : 1 / 1.15)));
+				row_h = Math.max (min_track_h, Math.min (ROW_H_MAX, row_h * (val < 0 ? 1.15 : 1 / 1.15)));
 				render ();
 				fireZoom ();
 			}
@@ -6268,7 +7007,19 @@
 		}
 
 		q.IsOn = IsOn;
+		q.SetWheel = setWheel;							// [新增]
+		q.GetWheel = function () { return mt_wheel; };	// [新增]
+		q.CycleWheel = cycleWheel;						// [新增]
+		q.SetTool = setTool;							// [新增]
+		q.GetTool = function () { return mt_tool; };	// [新增]
 		/* [新增] 波封工具列（envelope-ui.js）在多軌時使用的介面，全部作用在「選取的片段」 */
+		/* [新增] 供 local.js 判斷：有沒有可還原的多軌自動儲存（有就由多軌還原，單軌不要搶著還原） */
+		q.WasInMultitrack = mtFlagGet;
+		q.HasAutoSession = function ( cb ) {
+			autoGet (function ( rec ) {
+				cb ( !!(rec && rec.buf && app.amss && app.amss.IsBuffer && app.amss.IsBuffer ( rec.buf )) );
+			});
+		};
 		q.EnvEdit = toggleEnvEdit;		// EnvEdit ()：切換；EnvEdit (true|false)
 		q.EnvState = function () {
 			var c = envClip ();
@@ -6286,6 +7037,11 @@
 			envState ();
 		};
 		q.ExportSession = ExportSession;
+		q.SaveProject = SaveProject;			// [新增]
+		q.AnalyzeSave = AnalyzeSave;			// [新增] 存檔前分析（連結／內含）
+		q.GetMissing = GetMissing;			// [新增] 缺檔的音訊清單
+		q.ReplaceBuffer = ReplaceBuffer;		// [新增] 占位緩衝換成真音訊
+		q.NewProject = NewProject;			// [新增]
 		q.LoadSessionBuffer = LoadSessionBuffer;
 		q.LoadSessionFiles = LoadSessionFiles;
 		q.AddFilesAuto = function ( file_list ) {
@@ -6396,7 +7152,7 @@
 			}
 			if (id === 'RequestLoadPickedFiles') {
 				var track = selected_track || (tracks[0] && tracks[0].id);
-				if (track) addFiles ( arg1, track, marker );
+				if (track) addFiles ( arg1, track, marker, true );		// [修改] 加 true
 				return true;
 			}
 			if (id === 'RequestLoadSampleFile') {
@@ -6526,6 +7282,16 @@
 			try { IsOn () && render (); } catch (e) {}
 		});
 
+		/* [新增] 切換拖曳工具：無參數＝切換，'hand'／'select'＝指定 */
+		app.listenFor ('RequestMtWheel', function ( val ) {		// [新增] 無參數＝循環，'v'／'h'／'z'＝指定
+			if (val === undefined || val === null) cycleWheel ();
+			else setWheel ( val );
+		});
+
+		app.listenFor ('RequestMtTool', function ( val ) {
+			setTool ( val === undefined || val === null ? (mt_tool === 'select' ? 'hand' : 'select') : val );
+		});
+
 		app.listenFor ('RequestOriginalEditor', function () {
 			if (IsOn ()) Toggle ( false );
 		});
@@ -6574,9 +7340,16 @@
 		tracks.push ( makeTrack ('Channel 2') );
 		selected_track = tracks[0].id;
 		build ();
+
+		/* [新增] 「新增專案」在多軌時觸發的重新載入：載入後回到（空的）多軌 */
+		try {
+			var nm = w.sessionStorage.getItem ('pk_new_mt');
+			if (nm !== null) {
+				w.sessionStorage.removeItem ('pk_new_mt');
+				if (nm === '1') w.setTimeout (function () { if (!on) Toggle ( true, true ); }, 800);
+			}
+		} catch (e) {}
 	}
 
 	PKAE._deps.multitrack = PKMultitrack;
 })( window, document, PKAudioEditor );
-
-

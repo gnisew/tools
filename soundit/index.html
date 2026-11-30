@@ -2,6 +2,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
+	<meta charset="utf-8" />	<!-- [修改] 移到 <head> 最前面：規範要求 charset 必須在檔案前 1024 位元組內 -->
 	<script>
 		/* [新增] 在最外層（window、捕捉階段）一律擋掉瀏覽器原生右鍵選單。
 		 * 原因：先前只在 document 的冒泡階段擋，只要中途有元素呼叫 stopPropagation（例如工具列、輪廓編輯列），
@@ -11,7 +12,6 @@
 	</script>
 	<title>Soundit 聲一</title>
 	<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230a0a0a'/%3E%3Cpath d='M6 16v0M10 11v10M14 7v18M18 12v8M22 9v14M26 14v4' stroke='%235af2ff' stroke-width='2.4' stroke-linecap='round'/%3E%3C/svg%3E">
-	<meta charset="utf-8" />
 	<script>
 		if (location.protocol !== 'file:') {
 			var link = document.createElement('link');
@@ -94,6 +94,7 @@
 	<script src="webcodecs-encoder.js"></script>
 	<script src="zip-store.js"></script>
 	<script src="batch.js"></script>
+	<script src="resample-sinc.js"></script>
 
 	<script src="fx-pg-eq.js"></script>
 	<script src="fx-auto.js"></script>
@@ -114,6 +115,7 @@
 	<script src="id3.js"></script>
 	<script src="lz4-loader.js"></script>
 	<script src="amss-format.js"></script>
+	<script src="project-link.js"></script>
 	<script src="multitrack.js"></script>
 	<script src="spectrogram.js"></script>
 	<script>
