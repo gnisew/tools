@@ -1,0 +1,819 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>烏衣行 程式碼合併</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  body { font-family:'Inter',-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans TC",sans-serif; background:#f6f8fc; color:#1f1f1f; }
+  .font-mono-code { font-family:'JetBrains Mono',monospace; }
+  .row { transition:background-color .08s ease, box-shadow .08s ease; }
+  .row:hover { box-shadow:inset 1px 0 0 #dadce0, inset -1px 0 0 #dadce0, 0 1px 2px 0 rgba(60,64,67,.25); position:relative; z-index:5; }
+  .row.is-merged { background:#f2f6fc; color:#5f6368; }
+  .row.is-selected { background:#c2dbff55 !important; }
+  .row .del-btn { opacity:0; }
+  .row:hover .del-btn { opacity:1; }
+  input[type="checkbox"] { cursor:pointer; accent-color:#0b57d0; }
+  .tab { position:relative; }
+  .tab.active { color:#0b57d0; }
+  .tab.active::after { content:''; position:absolute; left:8px; right:8px; bottom:-1px; height:3px; border-radius:3px 3px 0 0; background:#0b57d0; }
+</style>
+</head>
+<body class="min-h-screen flex flex-col select-none">
+
+<!-- 標題 + 匯入 -->
+<header class="border-b border-gray-200/80">
+  <div class="max-w-3xl w-full mx-auto px-3 sm:px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
+    <div class="flex items-center gap-3">
+      <div class="w-9 h-9 rounded-xl bg-[#0b57d0] flex items-center justify-center text-white font-bold text-sm">&lt;/&gt;</div>
+      <div>
+        <h1 class="text-base font-bold text-gray-800 leading-tight">烏衣行 程式碼合併</h1>
+        <p id="project-status" class="text-xs text-gray-500"></p>
+      </div>
+    </div>
+    <div class="flex flex-wrap items-center gap-2">
+      <label class="flex items-center gap-1.5 bg-[#c2e7ff] hover:bg-[#b3dffc] text-[#001d35] font-semibold px-4 py-2 rounded-full text-xs cursor-pointer transition-colors">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"/></svg>
+        <span>選取檔案</span>
+        <input type="file" id="file-upload" accept=".js,.css,.json,.html,.htm" multiple class="hidden">
+      </label>
+      <label class="flex items-center gap-1.5 bg-white hover:bg-gray-100 text-gray-700 border border-gray-300 font-medium px-3.5 py-2 rounded-full text-xs cursor-pointer transition-colors">
+        <svg class="w-4 h-4 text-blue-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z"/></svg>
+        <span>匯入資料夾</span>
+        <input type="file" id="folder-upload" webkitdirectory directory multiple class="hidden">
+      </label>
+      <button id="clear-all-btn" class="hidden text-xs text-gray-500 hover:text-red-600 border border-gray-300 bg-white hover:bg-red-50 px-3 py-2 rounded-full transition-colors">清空</button>
+    </div>
+  </div>
+</header>
+
+<main class="flex-1 max-w-3xl w-full mx-auto px-2 sm:px-4 py-4 flex flex-col">
+  <div id="drop-zone" class="bg-white rounded-2xl border border-gray-200/90 flex-1 flex flex-col relative min-h-[420px]">
+
+    <div id="drag-overlay" class="hidden absolute inset-0 bg-blue-600/10 border-2 border-dashed border-blue-600 rounded-2xl z-30 flex items-center justify-center pointer-events-none">
+      <div class="bg-white px-6 py-4 rounded-xl shadow-lg font-semibold text-blue-700 text-sm">放開滑鼠，立即載入檔案</div>
+    </div>
+
+    <!-- 分頁 + 設定 -->
+    <div class="flex items-center border-b border-gray-200 pr-2 shrink-0">
+      <nav id="tabs" class="flex-1 flex items-end overflow-x-auto px-2"></nav>
+      <div class="relative">
+        <button id="settings-btn" class="w-9 h-9 rounded-full hover:bg-gray-100 text-gray-500 flex items-center justify-center" title="輸出設定">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-width="2" d="M4 7h10M18 7h2M4 17h2M10 17h10M14 4v6M6 14v6"/></svg>
+        </button>
+        <div id="settings-pop" class="hidden absolute right-0 top-11 z-40 w-80 bg-white rounded-xl border border-gray-200 shadow-xl p-3.5 text-xs text-gray-700 space-y-3">
+          <div class="flex items-center justify-between gap-3"><span>每類拆分</span>
+            <select id="set-parts" class="bg-gray-50 border border-gray-300 rounded-lg px-2 py-1 text-xs font-semibold text-gray-800"><option value="1">不拆分</option><option value="auto">自動</option><option value="2">2 份</option><option value="3">3 份</option><option value="4">4 份</option><option value="5">5 份</option></select></div>
+          <div class="flex items-center justify-between gap-3"><span>.txt 拆分</span>
+            <select id="txt-parts" class="bg-gray-50 border border-gray-300 rounded-lg px-2 py-1 text-xs font-semibold text-gray-800"><option value="1">不拆分</option><option value="auto">自動</option><option value="2">2 份</option><option value="3">3 份</option><option value="4">4 份</option></select></div>
+          <label class="flex items-center gap-2"><input type="checkbox" id="set-min-on" class="w-4 h-4 rounded"><span>少於</span>
+            <input type="number" id="set-min-n" min="1" max="99" class="w-12 bg-gray-50 border border-gray-300 rounded-lg px-1 py-0.5 text-xs font-mono-code font-semibold text-center select-text"><span>個不合併（原檔輸出）</span></label>
+          <div class="flex items-center justify-between gap-3"><span>多檔輸出</span>
+            <select id="set-zip" class="bg-gray-50 border border-gray-300 rounded-lg px-2 py-1 text-xs font-semibold text-gray-800"><option value="zip">ZIP 打包</option><option value="sep">分別下載</option></select></div>
+          <label class="flex items-center gap-2" title="Windows 會封鎖解壓出的 .js；加上 .txt 就不會，用時刪掉 .txt 即可"><input type="checkbox" id="set-safe" class="w-4 h-4 rounded"><span>防 Windows 封鎖（加 .txt）</span></label>
+          <div class="border-t border-gray-100 pt-3 space-y-2">
+            <div id="name-row-type" class="flex items-center justify-between gap-3"><span class="shrink-0">合併檔名</span>
+              <input type="text" id="type-filename" class="w-40 bg-gray-50 border border-gray-300 rounded-lg px-2 py-1 text-xs font-mono-code select-text"></div>
+            <div class="flex items-center justify-between gap-3"><span class="shrink-0">.txt 檔名</span>
+              <input type="text" id="txt-filename" class="w-40 bg-gray-50 border border-gray-300 rounded-lg px-2 py-1 text-xs font-mono-code select-text"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 動作列 -->
+    <div class="px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 shrink-0">
+      <div class="flex items-center gap-2">
+        <label class="p-1.5 rounded hover:bg-gray-100 flex items-center cursor-pointer" title="全選 / 取消全選"><input type="checkbox" id="select-all-cb" class="w-4 h-4 rounded"></label>
+        <span id="sel-info" class="text-xs text-gray-500"></span>
+        <button id="reset-merged-btn" class="hidden text-xs text-gray-400 hover:text-gray-600 px-2 py-1 rounded hover:bg-gray-100" title="清除已合併標記">重設</button>
+      </div>
+      <div class="flex items-center gap-2">
+        <div id="tb-all" class="flex items-center gap-2">
+          <button id="txt-copy-btn" disabled class="w-8 h-8 rounded-full border border-gray-300 bg-white hover:bg-gray-50 disabled:opacity-40 text-gray-600 flex items-center justify-center" title="複製 .txt 內容"><svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 5H6a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2v-1M8 5a2 2 0 002 2h2a2 2 0 002-2M8 5a2 2 0 012-2h2a2 2 0 012 2"/></svg></button>
+          <button id="txt-download-btn" disabled class="bg-white hover:bg-gray-50 disabled:opacity-40 text-gray-700 border border-gray-300 text-xs font-semibold px-3.5 py-2 rounded-full transition-colors"><span id="txt-download-label">合為 .txt</span></button>
+          <button id="split-download-btn" disabled class="bg-[#0b57d0] hover:bg-blue-700 disabled:bg-gray-200 disabled:text-gray-400 text-white text-xs font-semibold px-4 py-2 rounded-full transition-colors"><span id="split-download-label">分類下載</span></button>
+        </div>
+        <div id="tb-type" class="hidden flex items-center gap-2">
+          <button id="type-copy-btn" disabled class="w-8 h-8 rounded-full border border-gray-300 bg-white hover:bg-gray-50 disabled:opacity-40 text-gray-600 flex items-center justify-center" title="複製合併內容"><svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 5H6a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2v-1M8 5a2 2 0 002 2h2a2 2 0 002-2M8 5a2 2 0 012-2h2a2 2 0 012 2"/></svg></button>
+          <button id="type-download-btn" disabled class="bg-[#0b57d0] hover:bg-blue-700 disabled:bg-gray-200 disabled:text-gray-400 text-white text-xs font-semibold px-4 py-2 rounded-full transition-colors"><span id="type-download-label">合併下載</span></button>
+        </div>
+      </div>
+    </div>
+
+    <div id="plan-box" class="hidden px-4 pb-2.5 text-xs text-gray-500"></div>
+
+    <div id="file-list" class="flex-1 divide-y divide-gray-100 border-t border-gray-100 overflow-y-auto"></div>
+
+    <div class="px-4 py-2 bg-gray-50 border-t border-gray-200/80 rounded-b-2xl flex flex-wrap items-center justify-between gap-1 text-[11px] text-gray-400 shrink-0">
+      <span>Shift + 點擊可連選 · 可直接拖曳檔案進來</span>
+      <span id="summary-counter"></span>
+    </div>
+  </div>
+</main>
+
+<div id="toast" class="fixed bottom-5 left-1/2 -translate-x-1/2 bg-gray-900 text-white text-xs font-medium px-4 py-2.5 rounded-full shadow-lg transition-all duration-300 opacity-0 pointer-events-none z-50">
+  <span id="toast-text"></span>
+</div>
+
+<script>
+/* ===================== 類型定義 ===================== */
+const TYPE_ORDER = ['html', 'css', 'js', 'json'];
+const TYPES = {
+  html: { label:'HTML', base:'相關Html檔', ext:'.html', badge:'bg-orange-100 text-orange-800' },
+  css:  { label:'CSS',  base:'相關CSS檔',  ext:'.css',  badge:'bg-sky-100 text-sky-800' },
+  js:   { label:'JS',   base:'相關JS檔',   ext:'.js',   badge:'bg-yellow-100 text-yellow-800' },
+  json: { label:'JSON', base:'相關JSON檔', ext:'.json', badge:'bg-emerald-100 text-emerald-800' }
+};
+const TXT = { base:'相關全部檔案', ext:'.txt' };
+
+const state = {
+  files: [],                 // { path, name, type, content, lines, size, order, selected, mergedInto }
+  ref: null,                 // { name, isIndex, js:[], css:[] }  HTML 載入順序依據
+  tab: 'all',
+  counters: { html:1, css:1, js:1, json:1, txt:1 },
+  outNames: {},
+  txtName: '',
+  lastIdx: null,
+  settings: { parts:'auto', minOn:true, minN:5, zip:true, txtParts:'1', safeExt:true }
+};
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const natural = (a, b) => a.localeCompare(b, undefined, { numeric:true, sensitivity:'base' });
+const baseName = p => (p || '').split(/[?#]/)[0].trim().split(/[\\/]/).pop();
+
+function typeOf(name) {
+  const l = name.toLowerCase();
+  if (l.endsWith('.html') || l.endsWith('.htm')) return 'html';
+  if (l.endsWith('.css')) return 'css';
+  if (l.endsWith('.js') || l.endsWith('.mjs')) return 'js';
+  if (l.endsWith('.json')) return 'json';
+  return null;
+}
+function defaultName(type) {
+  const n = state.counters[type];
+  return TYPES[type].base + (n > 1 ? '_' + n : '') + TYPES[type].ext;
+}
+function defaultTxtName() {
+  const n = state.counters.txt;
+  return TXT.base + (n > 1 ? '_' + n : '') + TXT.ext;
+}
+function fmtSize(b) { return b < 1024 ? b + ' B' : (b / 1024).toFixed(b < 10240 ? 1 : 0) + ' KB'; }
+
+/* ===================== HTML 載入順序解析 ===================== */
+function parseHtmlOrder(text) {
+  const doc = new DOMParser().parseFromString(text, 'text/html');
+  const out = { js:[], css:[] };
+  const add = (type, raw) => {
+    const b = baseName(raw);
+    if (!b || !b.toLowerCase().endsWith('.' + type) || out[type].includes(b)) return;
+    out[type].push(b);
+  };
+  doc.querySelectorAll('script').forEach(s => {
+    const src = s.getAttribute('src');
+    if (src) { add('js', src); return; }
+    const code = (s.textContent || '').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+    const re = /['"`]([^'"`\r\n]+?\.js(?:\?[^'"`\r\n]*)?)['"`]/gi;
+    let m;
+    while ((m = re.exec(code)) !== null) {
+      if (m[1].includes(' ') || m[1].startsWith('+')) continue;
+      add('js', m[1]);
+    }
+  });
+  doc.querySelectorAll('link[rel~="stylesheet"][href]').forEach(l => add('css', l.getAttribute('href')));
+  return out;
+}
+
+function recomputeOrder() {
+  state.files.forEach(f => {
+    f.order = null;
+    if (state.ref && (f.type === 'js' || f.type === 'css')) {
+      const i = state.ref[f.type].indexOf(f.name);
+      if (i >= 0) f.order = i + 1;
+    }
+  });
+}
+
+function sorted(list) {
+  return list.slice().sort((a, b) => {
+    const ta = TYPE_ORDER.indexOf(a.type), tb = TYPE_ORDER.indexOf(b.type);
+    if (ta !== tb) return ta - tb;
+    if (a.order !== null && b.order !== null) return a.order - b.order;
+    if (a.order !== null) return -1;
+    if (b.order !== null) return 1;
+    return natural(a.path, b.path);
+  });
+}
+const visible = () => sorted(state.tab === 'all' ? state.files : state.files.filter(f => f.type === state.tab));
+
+/* ===================== 合併內容產生 ===================== */
+const bar = '='.repeat(74);
+const thin = '-'.repeat(74);
+
+function orderNote(f) {
+  return f.order !== null ? `(HTML 載入順序 #${f.order})` : '';
+}
+function srcLine(items) {
+  return state.ref && items.some(i => i.order !== null)
+    ? `HTML 載入順序 (${state.ref.name})` : '目前列表順序 (檔名自然排序)';
+}
+
+function mergeText(type, items, outName, part) {
+  const [o, c] = type === 'html' ? ['<!--', '-->'] : ['/*', '*/'];
+  let out = `${o} ${bar}\n * AI 合併檔案: ${outName}\n * 類型: ${TYPES[type].label}${partTag(part)}\n * 順序依據: ${srcLine(items)}\n * 包含 ${items.length} 個檔案: ${items.map(i => i.name).join(' -> ')}\n * ${bar} ${c}\n\n`;
+  items.forEach(f => {
+    out += `${o} ${thin}\n * 📄 原始檔案: ${f.path} ${orderNote(f)}\n * ${thin} ${c}\n${f.content.trim()}\n\n\n`;
+  });
+  return out.trim() + '\n';
+}
+
+function mergeJson(items) {
+  const obj = {};
+  items.forEach(f => {
+    let key = f.path;
+    while (key in obj) key += '_dup';
+    try { obj[key] = JSON.parse(f.content); }
+    catch (e) { obj[key] = { "_parseError": "此檔不是合法 JSON，以下為原始文字", "_raw": f.content }; }
+  });
+  return JSON.stringify(obj, null, 2) + '\n';
+}
+
+function buildType(type, items, outName, part) {
+  return type === 'json' ? mergeJson(items) : mergeText(type, items, outName, part);
+}
+
+function buildTxt(items, outName, part) {
+  const groups = TYPE_ORDER.map(t => ({ t, list: items.filter(i => i.type === t) })).filter(g => g.list.length);
+  let out = `${bar}\nAI 合併檔案: ${outName}${partTag(part)}\n共 ${items.length} 個檔案 · ${groups.map(g => TYPES[g.t].label + ' ' + g.list.length).join(' / ')}\n\n目錄:\n`;
+  let n = 1;
+  groups.forEach(g => g.list.forEach(f => { out += `  ${n++}. [${TYPES[g.t].label}] ${f.path}\n`; }));
+  out += `${bar}\n\n`;
+  n = 1;
+  groups.forEach(g => {
+    out += `${bar}\n## ${TYPES[g.t].label} 檔案 (${g.list.length})\n${bar}\n\n`;
+    g.list.forEach(f => {
+      out += `${thin}\n### 第 ${n++} 個 · [${TYPES[g.t].label}] ${f.path} ${orderNote(f)}· ${f.lines} 行\n${thin}\n${f.content.trim()}\n\n\n`;
+    });
+  });
+  return out.trim() + '\n';
+}
+
+/* ===================== 渲染 ===================== */
+function renderTabs() {
+  const tabs = [['all', '全部', state.files.length], ...TYPE_ORDER.map(t => [t, TYPES[t].label, state.files.filter(f => f.type === t).length])];
+  $('tabs').innerHTML = tabs.map(([k, label, n]) => `
+    <button data-tab="${k}" class="tab ${state.tab === k ? 'active' : 'text-gray-600 hover:bg-gray-50'} px-3.5 py-2.5 text-sm font-semibold whitespace-nowrap rounded-t-lg ${n === 0 && k !== 'all' ? 'opacity-40' : ''}">
+      ${label} <span class="ml-1 text-[11px] font-medium px-1.5 py-0.5 rounded-full ${state.tab === k ? 'bg-blue-100 text-blue-700' : 'bg-gray-100 text-gray-500'}">${n}</span>
+    </button>`).join('');
+  $('tabs').querySelectorAll('button').forEach(b => b.addEventListener('click', () => {
+    state.tab = b.dataset.tab; state.lastIdx = null; render();
+  }));
+}
+
+function render() {
+  const all = state.files;
+  const vis = visible();
+  const selVis = vis.filter(f => f.selected);
+  const selAll = all.filter(f => f.selected);
+  const mergedCount = all.filter(f => f.mergedInto).length;
+
+  renderTabs();
+
+  // 全選框
+  const cb = $('select-all-cb');
+  cb.checked = vis.length > 0 && selVis.length === vis.length;
+  cb.indeterminate = selVis.length > 0 && selVis.length < vis.length;
+  $('sel-info').textContent = selVis.length ? `已勾選 ${selVis.length}` : (state.tab === 'all' && all.length ? '未勾選 = 全部' : '');
+
+  // 動作列
+  const isAll = state.tab === 'all';
+  $('tb-type').classList.toggle('hidden', isAll);
+  $('tb-all').classList.toggle('hidden', !isAll);
+  $('name-row-type').classList.toggle('hidden', isAll);
+  if (!isAll) {
+    const t = state.tab;
+    if (!state.outNames[t]) state.outNames[t] = defaultName(t);
+    if (document.activeElement !== $('type-filename')) $('type-filename').value = state.outNames[t];
+    const np = tabPlan().parts.length;
+    $('type-download-label').textContent = np > 1 ? `合併下載 · ${selVis.length} → ${np} 份` : `合併下載${selVis.length ? ' · ' + selVis.length + ' 檔' : ''}`;
+    $('type-download-btn').disabled = selVis.length === 0;
+    $('type-copy-btn').disabled = selVis.length === 0 || np > 1;
+    $('type-copy-btn').title = np > 1 ? '拆成多份時，請在下方逐份複製' : '複製合併內容';
+  } else {
+    const plan = buildPlan();
+    const nOut = plan.reduce((n, p) => n + (p.skip ? p.count : p.parts.length), 0);
+    $('split-download-btn').disabled = nOut === 0;
+    $('split-download-label').textContent = nOut ? `分類下載 · ${nOut} 檔` : '分類下載';
+  }
+  if (!state.txtName) state.txtName = defaultTxtName();
+  if (document.activeElement !== $('txt-filename')) $('txt-filename').value = state.txtName;
+  const tn = txtPlan().parts.length;
+  $('txt-download-label').textContent = tn > 1 ? `合為 .txt · ${tn} 份` : '合為 .txt';
+  $('txt-download-btn').disabled = all.length === 0;
+  $('txt-copy-btn').disabled = all.length === 0 || tn > 1;
+  $('txt-copy-btn').title = tn > 1 ? '拆成多份時無法一次複製，請改用下載' : '複製 .txt 內容';
+
+  // 頂部資訊
+  $('reset-merged-btn').classList.toggle('hidden', mergedCount === 0);
+  $('clear-all-btn').classList.toggle('hidden', all.length === 0);
+  $('summary-counter').textContent = `共 ${all.length} 個檔案 · 已合併 ${mergedCount} 個`;
+  $('project-status').textContent = all.length === 0
+    ? '支援 .js .css .json .html，不需要 index.html 也能合併'
+    : (state.ref ? `JS / CSS 依 ${state.ref.name} 載入順序排列` : '未提供 HTML · 依檔名排序');
+
+  renderPlan();
+  renderRows(vis);
+}
+
+function renderRows(vis) {
+  const box = $('file-list');
+  if (!vis.length) {
+    box.innerHTML = `
+      <div class="py-16 px-4 text-center text-gray-400">
+        <p class="text-sm text-gray-600 font-medium mb-2">${state.files.length ? '此類型沒有檔案' : '尚未載入任何檔案'}</p>
+        <p class="text-xs mb-4">拖曳或選取 .js / .css / .json / .html 檔案，也可匯入整個資料夾</p>
+        <div class="flex justify-center gap-1.5">${TYPE_ORDER.map(t => `<span class="px-2 py-0.5 rounded text-[11px] font-mono-code ${TYPES[t].badge}">${TYPES[t].ext}</span>`).join('')}</div>
+      </div>`;
+    return;
+  }
+  box.innerHTML = '';
+  vis.forEach((f, idx) => {
+    const merged = !!f.mergedInto;
+    const row = document.createElement('div');
+    row.className = `row flex items-center justify-between px-4 py-2.5 text-sm cursor-pointer ${f.selected ? 'is-selected' : (merged ? 'is-merged' : 'bg-white')}`;
+    const dirPart = f.path.includes('/') ? f.path.slice(0, f.path.lastIndexOf('/') + 1) : '';
+    row.innerHTML = `
+      <div class="flex items-center gap-3 min-w-0">
+        <input type="checkbox" class="row-cb w-4 h-4 rounded shrink-0" ${f.selected ? 'checked' : ''}>
+        ${state.ref ? `<span class="w-9 text-xs font-mono-code text-gray-400 shrink-0">${f.order !== null ? '#' + f.order : '-'}</span>` : ''}
+        <span class="px-1.5 py-0.5 text-[10px] rounded font-mono-code shrink-0 ${TYPES[f.type].badge}">${TYPES[f.type].label}</span>
+        <span class="truncate ${merged ? 'font-normal text-gray-500' : 'font-semibold text-gray-900'}">${dirPart ? `<span class="font-normal text-gray-400">${esc(dirPart)}</span>` : ''}${esc(f.name)}</span>
+        ${merged ? `<span class="ml-1 px-2 py-0.5 text-[11px] rounded bg-emerald-100 text-emerald-800 font-medium shrink-0 max-w-[40%] truncate">✓ 已合併至 ${esc(f.mergedInto)}</span>` : ''}
+      </div>
+      <div class="shrink-0 pl-3 flex items-center gap-2">
+        <span class="text-xs text-gray-400 font-mono-code">${f.lines} 行 · ${fmtSize(f.size)}</span>
+        <button class="del-btn w-6 h-6 rounded-full text-gray-400 hover:text-red-600 hover:bg-red-50 text-base leading-none" title="移除此檔案">×</button>
+      </div>`;
+    row.querySelector('.del-btn').addEventListener('click', e => {
+      e.stopPropagation();
+      state.files = state.files.filter(x => x !== f);
+      state.lastIdx = null;
+      pruneRef(); render();
+    });
+    row.addEventListener('click', e => {
+      const cb = row.querySelector('.row-cb');
+      const target = e.target === cb ? cb.checked : !cb.checked;
+      if (e.shiftKey && state.lastIdx !== null) {
+        const [a, b] = [Math.min(state.lastIdx, idx), Math.max(state.lastIdx, idx)];
+        for (let i = a; i <= b; i++) vis[i].selected = target;
+      } else f.selected = target;
+      state.lastIdx = idx;
+      render();
+    });
+    box.appendChild(row);
+  });
+}
+
+function pruneRef() { recomputeOrder(); }
+
+/* ===================== 載入檔案 ===================== */
+async function handleFiles(fileList) {
+  const files = Array.from(fileList);
+  if (!files.length) return;
+  let added = 0, skipped = 0;
+
+  for (const file of files) {
+    const rel = file.webkitRelativePath || '';
+    if (/(^|\/)(node_modules|\.git)\//.test(rel)) { skipped++; continue; }
+    const type = typeOf(file.name);
+    if (!type) { skipped++; continue; }
+
+    const text = await file.text();
+    const path = rel || file.name;
+
+    if (type === 'html') {
+      const isIndex = /^index\.html?$/i.test(file.name);
+      if (!state.ref || (isIndex && !state.ref.isIndex)) {
+        const p = parseHtmlOrder(text);
+        state.ref = { name: file.name, isIndex, js: p.js, css: p.css };
+      }
+    }
+
+    const rec = {
+      path, name: file.name, type, content: text,
+      lines: text.split(/\r\n|\r|\n/).length, size: file.size,
+      order: null, selected: false, mergedInto: ''
+    };
+    const old = state.files.findIndex(f => f.path === path);
+    if (old >= 0) { rec.selected = state.files[old].selected; rec.mergedInto = state.files[old].mergedInto; state.files[old] = rec; }
+    else state.files.push(rec);
+    added++;
+  }
+
+  recomputeOrder();
+  state.lastIdx = null;
+  render();
+  showToast(added ? `已載入 ${added} 個檔案${skipped ? `（略過 ${skipped} 個不支援的檔案）` : ''}` : '沒有可載入的 .js / .css / .json / .html 檔案');
+}
+
+/* ===================== 輸出動作 ===================== */
+function ensureExt(name, ext, fallback) {
+  name = (name || '').trim() || fallback;
+  return name.toLowerCase().endsWith(ext) ? name : name + ext;
+}
+function mime(ext) {
+  return { '.js':'text/javascript', '.css':'text/css', '.json':'application/json', '.html':'text/html', '.txt':'text/plain' }[ext] + ';charset=utf-8';
+}
+function downloadFile(name, content, ext) {
+  const url = URL.createObjectURL(new Blob([content], { type: mime(ext) }));
+  const a = document.createElement('a');
+  a.href = url; a.download = name;
+  document.body.appendChild(a); a.click(); document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); }
+  catch (_) {
+    const ta = document.createElement('textarea');
+    ta.value = text; document.body.appendChild(ta); ta.select();
+    document.execCommand('copy'); document.body.removeChild(ta);
+  }
+}
+function markMerged(items, name, deselect = true) {
+  items.forEach(i => { i.mergedInto = name; if (deselect) i.selected = false; });
+}
+function afterTypeMerge(type) {
+  state.counters[type]++;
+  state.outNames[type] = defaultName(type);
+}
+
+/* ---------- 智慧拆分 ---------- */
+function tokens(name) {
+  return name.replace(/\.[^.]+$/, '')
+    .replace(/([a-z])([A-Z])/g, '$1 $2')
+    .replace(/(\D)(\d)/g, '$1 $2')
+    .split(/[^A-Za-z0-9一-鿿]+/).filter(Boolean).map(s => s.toLowerCase());
+}
+const dirOf = p => p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '';
+
+// 相鄰兩檔「黏在一起」的程度：越高越不該切開
+function affinity(a, b) {
+  if (a.type !== b.type) return 0;
+  let s = 1;
+  if (dirOf(a.path) === dirOf(b.path)) s += 1;
+  const ta = tokens(a.name), tb = tokens(b.name);
+  let lead = 0;
+  while (lead < ta.length && lead < tb.length && ta[lead] === tb[lead]) lead++;
+  s += lead * 3;
+  const x = a.name.toLowerCase(), y = b.name.toLowerCase();
+  let k = 0;
+  while (k < x.length && k < y.length && x[k] === y[k]) k++;
+  if (k >= 3) s += Math.min(k, 8) / 4;
+  return s;
+}
+
+// 依大小平衡切成 n 份；保持原順序，切點落在關聯最弱處
+function splitItems(items, n) {
+  n = Math.max(1, Math.min(n, items.length));
+  if (n <= 1) return [items];
+  const w = items.map(f => Math.max(f.size, 1));
+  const total = w.reduce((a, b) => a + b, 0);
+  const cum = []; let c = 0;
+  w.forEach(x => { c += x; cum.push(c); });
+  const target = total / n;
+  const cuts = [0];
+  for (let j = 1; j < n; j++) {
+    const ideal = target * j;
+    const lo = cuts[j - 1] + 1, hi = items.length - (n - j);
+    let best = lo, bestScore = Infinity;
+    for (let p = lo; p <= hi; p++) {
+      const dev = Math.abs(cum[p - 1] - ideal) / target;
+      const score = affinity(items[p - 1], items[p]) + dev * 6;
+      if (score < bestScore) { bestScore = score; best = p; }
+    }
+    cuts.push(best);
+  }
+  cuts.push(items.length);
+  return cuts.slice(0, -1).map((st, i) => items.slice(st, cuts[i + 1]));
+}
+
+function partsFor(setting, items) {
+  if (items.length < 2) return 1;
+  let n;
+  if (setting === 'auto') {
+    const size = items.reduce((s, f) => s + f.size, 0);
+    n = Math.max(Math.ceil(items.length / 30), Math.ceil(size / (400 * 1024)));
+    n = Math.min(Math.max(n, 1), 6);
+  } else n = parseInt(setting, 10) || 1;
+  return Math.max(1, Math.min(n, items.length));
+}
+function partName(name, ext, i, n) {
+  if (n <= 1) return name;
+  const stem = name.toLowerCase().endsWith(ext) ? name.slice(0, -ext.length) : name;
+  return `${stem}_第${i}份${ext}`;
+}
+function partTag(part) { return part && part.n > 1 ? ` (第 ${part.i}/${part.n} 份)` : ''; }
+function keyWords(items) {
+  const m = {};
+  items.forEach(f => { const t = tokens(f.name)[0]; if (t && !/^\d+$/.test(t)) m[t] = (m[t] || 0) + 1; });
+  return Object.entries(m).filter(([, c]) => c >= 2).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k, c]) => `${k}×${c}`);
+}
+const sumSize = items => items.reduce((s, f) => s + f.size, 0);
+
+/* ---------- 輸出計畫 ---------- */
+function batchItems() {
+  const sel = state.files.filter(f => f.selected);
+  return sel.length ? sel : state.files;
+}
+function buildPlan() {
+  const base = batchItems();
+  const S = state.settings;
+  return TYPE_ORDER.map(t => {
+    const items = sorted(base.filter(f => f.type === t));
+    const skip = items.length > 0 && S.minOn && items.length < S.minN;
+    return { type: t, items, count: items.length, skip, parts: (skip || !items.length) ? [] : splitItems(items, partsFor(S.parts, items)) };
+  }).filter(p => p.count > 0);
+}
+function tabPlan() {
+  const t = state.tab;
+  const items = sorted(state.files.filter(f => f.type === t && f.selected));
+  const name = ensureExt(state.outNames[t] || defaultName(t), TYPES[t].ext, defaultName(t));
+  return { t, name, items, parts: items.length ? splitItems(items, partsFor(state.settings.parts, items)) : [] };
+}
+function txtPlan() {
+  const picked = state.files.filter(f => f.selected);
+  const items = sorted(picked.length ? picked : state.files);
+  return { items, parts: items.length ? splitItems(items, partsFor(state.settings.txtParts, items)) : [] };
+}
+
+function renderPlan() {
+  const box = $('plan-box');
+  const S = state.settings;
+  let html = '';
+
+  if (state.tab === 'all') {
+    html = buildPlan().map(p => {
+      const what = p.skip ? '原檔' : (p.parts.length > 1 ? `→ ${p.parts.length} 份` : '→ 1 份');
+      return `<span class="inline-flex items-center gap-1.5 mr-3 whitespace-nowrap"><span class="px-1.5 py-0.5 text-[10px] rounded font-mono-code ${TYPES[p.type].badge}">${TYPES[p.type].label}</span>${p.count} ${what}</span>`;
+    }).join('');
+  } else {
+    const t = state.tab, tp = tabPlan();
+    const total = state.files.filter(f => f.type === t).length;
+    if (S.minOn && total > 0 && total < S.minN) html += `<div class="text-amber-600 mb-1">僅 ${total} 個，批次下載時會以原檔輸出</div>`;
+    if (tp.parts.length > 1) {
+      html += tp.parts.map((items, i) => `
+        <div class="flex items-center justify-between gap-3 py-1">
+          <div class="min-w-0 flex items-baseline gap-2">
+            <span class="font-semibold text-gray-700 shrink-0">第 ${i + 1} 份</span>
+            <span class="shrink-0">${items.length} 檔 · ${fmtSize(sumSize(items))}</span>
+            <span class="truncate text-gray-400 font-mono-code">${esc(items[0].name)} ~ ${esc(items[items.length - 1].name)}</span>
+          </div>
+          <div class="shrink-0 flex gap-1.5">
+            <button data-act="cp" data-i="${i}" class="px-2.5 py-0.5 rounded-full border border-gray-300 bg-white hover:bg-gray-50 text-gray-600">複製</button>
+            <button data-act="dl" data-i="${i}" class="px-2.5 py-0.5 rounded-full bg-[#c2e7ff] hover:bg-[#b3dffc] text-[#001d35] font-semibold">下載</button>
+          </div></div>`).join('');
+    }
+  }
+  box.innerHTML = html;
+  box.classList.toggle('hidden', !html || !state.files.length);
+}
+
+/* ---------- 下載 / ZIP ---------- */
+const CRC_T = (() => {
+  const t = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; }
+  return t;
+})();
+function crc32(buf) {
+  let c = 0xFFFFFFFF;
+  for (let i = 0; i < buf.length; i++) c = CRC_T[(c ^ buf[i]) & 0xFF] ^ (c >>> 8);
+  return (c ^ 0xFFFFFFFF) >>> 0;
+}
+// 極簡 ZIP（不壓縮、UTF-8 檔名），不需外部函式庫
+function makeZip(files) {
+  const enc = new TextEncoder();
+  const chunks = [], central = [];
+  let offset = 0;
+  const d = new Date();
+  const dosTime = (d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1);
+  const dosDate = ((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate();
+  files.forEach(f => {
+    const nameB = enc.encode(f.name), data = enc.encode(f.content), crc = crc32(data);
+    const lh = new DataView(new ArrayBuffer(30));
+    lh.setUint32(0, 0x04034b50, true); lh.setUint16(4, 20, true); lh.setUint16(6, 0x0800, true); lh.setUint16(8, 0, true);
+    lh.setUint16(10, dosTime, true); lh.setUint16(12, dosDate, true); lh.setUint32(14, crc, true);
+    lh.setUint32(18, data.length, true); lh.setUint32(22, data.length, true);
+    lh.setUint16(26, nameB.length, true); lh.setUint16(28, 0, true);
+    chunks.push(lh.buffer, nameB, data);
+    const ch = new DataView(new ArrayBuffer(46));
+    ch.setUint32(0, 0x02014b50, true); ch.setUint16(4, 20, true); ch.setUint16(6, 20, true); ch.setUint16(8, 0x0800, true); ch.setUint16(10, 0, true);
+    ch.setUint16(12, dosTime, true); ch.setUint16(14, dosDate, true); ch.setUint32(16, crc, true);
+    ch.setUint32(20, data.length, true); ch.setUint32(24, data.length, true);
+    ch.setUint16(28, nameB.length, true); ch.setUint32(42, offset, true);
+    central.push(ch.buffer, nameB);
+    offset += 30 + nameB.length + data.length;
+  });
+  let cdSize = 0;
+  central.forEach(b => cdSize += b.byteLength);
+  const end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0, 0x06054b50, true);
+  end.setUint16(8, files.length, true); end.setUint16(10, files.length, true);
+  end.setUint32(12, cdSize, true); end.setUint32(16, offset, true);
+  return new Blob([...chunks, ...central, end.buffer], { type: 'application/zip' });
+}
+function downloadBlob(name, blob) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = name;
+  document.body.appendChild(a); a.click(); document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+function deliver(outs, zipName) {
+  if (outs.length > 1 && state.settings.zip) {
+    const safe = state.settings.safeExt;
+    downloadBlob(zipName, makeZip(outs.map(o => ({ ...o, name: safe && /\.(js|mjs|html?)$/i.test(o.name) ? o.name + '.txt' : o.name }))));
+  }
+  else outs.forEach((o, i) => setTimeout(() => downloadFile(o.name, o.content, o.ext), i * 350));
+}
+const stemOf = (name, ext) => name.toLowerCase().endsWith(ext) ? name.slice(0, -ext.length) : name;
+
+/* ---------- 單一類型 ---------- */
+function makeTypeOutputs(tp) {
+  const n = tp.parts.length, ext = TYPES[tp.t].ext;
+  return tp.parts.map((items, i) => {
+    const name = partName(tp.name, ext, i + 1, n);
+    return { name, ext, items, content: buildType(tp.t, items, name, { i: i + 1, n }) };
+  });
+}
+
+async function runType(mode, only) {
+  const tp = tabPlan();
+  if (!tp.parts.length) return;
+  const outs = makeTypeOutputs(tp);
+  const label = TYPES[tp.t].label;
+
+  if (only !== undefined) {                         // 只處理其中一份
+    const o = outs[only];
+    if (!o) return;
+    if (mode === 'copy') await copyText(o.content); else downloadFile(o.name, o.content, o.ext);
+    markMerged(o.items, o.name, false);             // 保持勾選，拆分結果不會跑掉
+    render();
+    showToast(mode === 'copy' ? `已複製 ${o.name}（${o.items.length} 檔）` : `已下載 ${o.name}（${o.items.length} 檔）`);
+    return;
+  }
+  if (mode === 'copy') {
+    await copyText(outs[0].content);
+    markMerged(outs[0].items, outs[0].name);
+    showToast(`已複製 ${outs[0].items.length} 個 ${label} 檔內容`);
+  } else {
+    deliver(outs, stemOf(tp.name, TYPES[tp.t].ext) + '.zip');
+    outs.forEach(o => markMerged(o.items, o.name));
+    showToast(outs.length > 1
+      ? `已下載 ${outs.length} 份 ${label}${state.settings.zip ? '（ZIP）' : ''}，共 ${tp.items.length} 檔`
+      : `已下載 ${outs[0].name}（${tp.items.length} 個檔案）`);
+  }
+  afterTypeMerge(tp.t);
+  render();
+}
+
+/* ---------- 全部類型批次 ---------- */
+function runBatch() {
+  const plan = buildPlan();
+  const outs = [], skipped = [];
+  plan.forEach(p => {
+    if (p.skip) {                                   // 不合併：原檔照樣輸出
+      skipped.push(p);
+      p.items.forEach(f => {
+        let nm = f.name;                              // 同一層，不加資料夾；撞名才帶上路徑
+        if (outs.some(o => o.name === nm)) nm = f.path.replace(/[\\/]+/g, '_');
+        outs.push({ name: nm, ext: TYPES[f.type].ext, content: f.content });
+        markMerged([f], '原檔輸出');
+      });
+      return;
+    }
+    const ext = TYPES[p.type].ext, base = defaultName(p.type), n = p.parts.length;
+    p.parts.forEach((items, i) => {
+      const name = partName(base, ext, i + 1, n);
+      outs.push({ name, ext, content: buildType(p.type, items, name, { i: i + 1, n }) });
+      markMerged(items, name);
+    });
+    afterTypeMerge(p.type);
+  });
+  if (!outs.length) { showToast('沒有可輸出的類型'); return; }
+  deliver(outs, '相關合併檔.zip');
+  render();
+  const skipTxt = skipped.length ? `；${skipped.map(p => `${TYPES[p.type].label} ${p.count} 個`).join('、')} 以原檔輸出` : '';
+  showToast(`已輸出 ${outs.length} 個檔${outs.length > 1 && state.settings.zip ? '（ZIP）' : ''}${skipTxt}`);
+}
+
+/* ---------- 全部合併成 .txt ---------- */
+async function runTxt(mode) {
+  const tp = txtPlan();
+  if (!tp.parts.length) return;
+  const base = ensureExt(state.txtName, TXT.ext, defaultTxtName());
+  const n = tp.parts.length;
+  const outs = tp.parts.map((items, i) => {
+    const name = partName(base, TXT.ext, i + 1, n);
+    return { name, ext: TXT.ext, items, content: buildTxt(items, name, { i: i + 1, n }) };
+  });
+  if (mode === 'copy') {
+    await copyText(outs[0].content);
+    markMerged(outs[0].items, outs[0].name);
+    showToast(`已複製 ${outs[0].items.length} 個檔案的 .txt 內容`);
+  } else {
+    deliver(outs, stemOf(base, TXT.ext) + '.zip');
+    outs.forEach(o => markMerged(o.items, o.name));
+    showToast(n > 1
+      ? `已下載 ${n} 份 .txt${state.settings.zip ? '（ZIP）' : ''}，共 ${tp.items.length} 檔`
+      : `已下載 ${base}（${tp.items.length} 個檔案）`);
+  }
+  state.counters.txt++;
+  state.txtName = defaultTxtName();
+  render();
+}
+
+/* ===================== Toast ===================== */
+let toastTimer = null;
+function showToast(msg) {
+  $('toast-text').textContent = msg;
+  $('toast').classList.remove('opacity-0');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => $('toast').classList.add('opacity-0'), 2800);
+}
+
+/* ===================== 事件 ===================== */
+window.addEventListener('DOMContentLoaded', () => {
+  $('file-upload').addEventListener('change', e => { handleFiles(e.target.files); e.target.value = ''; });
+  $('folder-upload').addEventListener('change', e => { handleFiles(e.target.files); e.target.value = ''; });
+
+  // 拖曳（含資料夾拖曳會由瀏覽器展開成檔案清單；僅支援檔案）
+  const overlay = $('drag-overlay');
+  window.addEventListener('dragover', e => { e.preventDefault(); overlay.classList.remove('hidden'); });
+  window.addEventListener('dragleave', e => { if (e.relatedTarget === null) overlay.classList.add('hidden'); });
+  window.addEventListener('drop', e => {
+    e.preventDefault(); overlay.classList.add('hidden');
+    if (e.dataTransfer?.files?.length) handleFiles(e.dataTransfer.files);
+  });
+
+  $('select-all-cb').addEventListener('change', e => {
+    visible().forEach(f => f.selected = e.target.checked);
+    render();
+  });
+
+  $('reset-merged-btn').addEventListener('click', () => {
+    state.files.forEach(f => { f.mergedInto = ''; f.selected = false; });
+    Object.keys(state.counters).forEach(k => state.counters[k] = 1);
+    state.outNames = {}; state.txtName = '';
+    render(); showToast('已重設所有合併狀態');
+  });
+
+  $('clear-all-btn').addEventListener('click', () => {
+    state.files = []; state.ref = null; state.lastIdx = null; state.tab = 'all';
+    Object.keys(state.counters).forEach(k => state.counters[k] = 1);
+    state.outNames = {}; state.txtName = '';
+    render(); showToast('已清空所有檔案');
+  });
+
+  $('type-filename').addEventListener('input', e => { state.outNames[state.tab] = e.target.value; renderPlan(); });
+  $('txt-filename').addEventListener('input', e => { state.txtName = e.target.value; });
+
+  $('type-download-btn').addEventListener('click', () => runType('download'));
+  $('type-copy-btn').addEventListener('click', () => runType('copy'));
+  $('split-download-btn').addEventListener('click', runBatch);
+  $('txt-download-btn').addEventListener('click', () => runTxt('download'));
+  $('txt-copy-btn').addEventListener('click', () => runTxt('copy'));
+
+  // 逐份複製 / 下載
+  $('plan-box').addEventListener('click', e => {
+    const btn = e.target.closest('button[data-act]');
+    if (btn) runType(btn.dataset.act === 'cp' ? 'copy' : 'download', parseInt(btn.dataset.i, 10));
+  });
+
+  // 輸出設定（記住在這個瀏覽器）
+  try { Object.assign(state.settings, JSON.parse(localStorage.getItem('uyx-merge-settings') || '{}')); } catch (_) {}
+  const S = state.settings;
+  const saveSettings = () => { try { localStorage.setItem('uyx-merge-settings', JSON.stringify(S)); } catch (_) {} };
+  $('set-parts').value = S.parts;
+  $('txt-parts').value = S.txtParts;
+  $('set-min-on').checked = !!S.minOn;
+  $('set-min-n').value = S.minN;
+  $('set-zip').value = S.zip ? 'zip' : 'sep';
+  $('set-safe').checked = !!S.safeExt;
+  $('set-safe').addEventListener('change', e => { S.safeExt = e.target.checked; saveSettings(); });
+  const pop = $('settings-pop');
+  $('settings-btn').addEventListener('click', e => { e.stopPropagation(); pop.classList.toggle('hidden'); });
+  document.addEventListener('click', e => { if (!pop.contains(e.target)) pop.classList.add('hidden'); });
+  $('set-parts').addEventListener('change', e => { S.parts = e.target.value; saveSettings(); render(); });
+  $('txt-parts').addEventListener('change', e => { S.txtParts = e.target.value; saveSettings(); render(); });
+  $('set-min-on').addEventListener('change', e => { S.minOn = e.target.checked; saveSettings(); render(); });
+  $('set-min-n').addEventListener('input', e => { S.minN = Math.max(1, parseInt(e.target.value, 10) || 1); saveSettings(); render(); });
+  $('set-zip').addEventListener('change', e => { S.zip = e.target.value === 'zip'; saveSettings(); render(); });
+
+  render();
+});
+</script>
+</body>
+</html>
