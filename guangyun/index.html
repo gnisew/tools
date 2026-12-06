@@ -164,6 +164,8 @@ nav.she button[aria-current="true"]{background:var(--accent-soft);color:var(--ac
 .opts .val{color:var(--muted);font-size:12px;padding:0 6px}
 .lk{margin-top:14px;border-top:1px solid var(--line2);padding-top:10px}
 .lk .lkl{display:flex;flex-wrap:wrap;gap:6px}
+.empty .lk{border-top:0;margin-top:18px;padding-top:0}
+.empty .lk .lkl{justify-content:center}
 .lk a{display:inline-flex;align-items:center;gap:4px;height:30px;padding:0 10px;border:1px solid var(--line);background:var(--surface);border-radius:8px;font:500 12.5px var(--sans);color:inherit;text-decoration:none}
 .lk a:hover{background:var(--accent-soft);border-color:var(--accent)}
 .lk a svg{opacity:.55}
@@ -942,7 +944,7 @@ function charSearch(q){
   var m=charMap(XY.filter(function(x){return x.on}).sort(listCmp),only);
   var keys=chars.filter(function(c,i){return chars.indexOf(c)===i&&m.has(c)});
   S.hl=only;
-  if(!keys.length) return {html:'<div class="empty">找不到 '+esc(label)+'。</div>',sum:label+'：沒有結果'};
+  if(!keys.length) return {html:'<div class="empty">找不到 '+esc(label)+'。'+emptyLookup(chars.join(''))+'</div>',sum:label+'：沒有結果'};
   return {html:'<div class="lst">'+keys.map(function(k){return cRow(k,m.get(k),only)}).join('')+'</div>',sum:label+'：'+keys.length+' 個字'};
 }
 
@@ -961,7 +963,7 @@ function search(q){
     label='「'+chars.join('')+'」';
   }
   S.hl=hl;
-  if(!list.length) return {html:'<div class="empty">找不到 '+esc(label)+'。可以輸入單字、反切（如 德紅切）、小韻號或音韻地位（如 見開三支平）。</div>',sum:label+'：沒有結果'};
+  if(!list.length) return {html:'<div class="empty">找不到 '+esc(label)+'。可以輸入單字、反切（如 德紅切）、小韻號或音韻地位（如 見開三支平）。'+emptyLookup(q)+'</div>',sum:label+'：沒有結果'};
   var shown=list.slice(0,Math.max(S.limit,300)), h='<div class="lst">'+shown.map(function(x){return rowHTML(x,hl,true)}).join('');
   if(list.length>shown.length) h+='<button type="button" class="morebtn" data-more="1">再顯示更多（尚餘 '+(list.length-shown.length)+'）</button>';
   return {html:h+'</div>',sum:label+'：'+list.length+' 個小韻'};
@@ -1092,6 +1094,11 @@ var LOOKUPS=[
   ['字統網','https://zi.tools/zi/'],
   ['古今文字集成','https://ccamc.org/cjkv.php?cjkv=']
 ];
+function emptyLookup(q){
+  var a=Array.from(String(q).trim());
+  if(a.length!==1||!/[\u2E80-\u9FFF\uF900-\uFAFF\u{20000}-\u{3FFFF}]/u.test(a[0])) return '';
+  return lookHTML(a[0]);
+}
 function lookHTML(ch){
   var q=encodeURIComponent(ch);
   return '<div class="lk"><div class="lkl">'+LOOKUPS.map(function(l){
