@@ -1,0 +1,351 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>烏衣行客語拼音→Suno</title>
+<meta name="claude:search" content="把四縣、海陸、詔安客語拼音（含聲調符號）轉成 Suno 唱得準的拼法的網頁工具。內含可編輯的對照規則表、即時轉換與逐字高亮，並自動檢查歌詞中哪些音（ii、z、q、入聲尾等）容易唱不準。類似拼音轉寫器、歌詞發音轉換器。">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&display=swap">
+<style>
+:root{--bg:#f2f5f5;--panel:#fff;--ink:#14262b;--mute:#5d7075;--line:#d3dcde;--acc:#0f7a6d;--accbg:#d9f0ec;--hit:#fff1b8;--warn:#a4381f;--onacc:#fff;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);color-scheme:light}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0f1a1d;--panel:#16262a;--ink:#e3eef0;--mute:#93a9ae;--line:#2c4247;--acc:#4fd1bd;--accbg:#18403b;--hit:#5a4b12;--warn:#ff9c82;--onacc:#06241f;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0f1a1d;--panel:#16262a;--ink:#e3eef0;--mute:#93a9ae;--line:#2c4247;--acc:#4fd1bd;--accbg:#18403b;--hit:#5a4b12;--warn:#ff9c82;--onacc:#06241f;color-scheme:dark}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:400 16px/1.6 "Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif}
+main{max-width:1040px;margin:0 auto;padding:20px 16px 48px}
+h1{font-size:1.5rem;margin:0 0 16px}
+h2{font-size:1.1rem;margin:0 0 10px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+@media (max-width:760px){.grid{grid-template-columns:1fr}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px;margin-bottom:14px}
+textarea{width:100%;height:clamp(200px,38vh,340px);resize:none;border:1px solid var(--line);border-radius:8px;padding:10px;background:var(--bg);color:var(--ink);font:inherit;line-height:1.7}
+.out{height:clamp(200px,38vh,340px);overflow:auto;border:1px solid var(--line);border-radius:8px;padding:10px;background:var(--bg);white-space:pre-wrap;word-break:break-word;line-height:1.7}
+.out mark{background:var(--hit);color:inherit;border-radius:3px;padding:0 2px;cursor:help}
+.out.plain mark{background:none;padding:0}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px}
+button,select,input[type=text]{font:inherit;color:var(--ink)}
+button{border:1px solid var(--line);background:var(--panel);border-radius:8px;padding:6px 12px;cursor:pointer}
+button:hover{border-color:var(--acc)}
+button.main{background:var(--acc);border-color:var(--acc);color:var(--onacc);font-weight:500}
+button.del{color:var(--warn);padding:4px 10px}
+button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+label.opt{display:inline-flex;gap:6px;align-items:center;color:var(--mute);font-size:.92rem}
+.msg{margin-top:10px;font-size:.92rem;color:var(--mute)}
+.msg.bad{color:var(--warn)}
+.tw{overflow-x:auto}
+table{border-collapse:collapse;width:100%;min-width:600px;font-size:.93rem}
+th,td{border-bottom:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top}
+th{color:var(--mute);font-weight:500}
+td input[type=text]{width:7em;border:1px solid var(--line);border-radius:6px;padding:3px 6px;background:var(--bg)}
+td.f{font-weight:700}
+tr.grp td{background:var(--accbg);font-weight:500}
+tr.off td{opacity:.5}
+.lv{font-weight:700}.lv.h{color:var(--warn)}.lv.m{color:#b7791f}.lv.l{color:var(--mute)}
+tr.hit td:nth-child(4){font-weight:700;color:var(--warn)}
+.add{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.add input[type=text]{width:8em;border:1px solid var(--line);border-radius:8px;padding:6px 8px;background:var(--bg)}
+.add select{border:1px solid var(--line);border-radius:8px;padding:6px;background:var(--panel)}
+.tiny{font-size:.85rem;color:var(--mute)}
+input[type=checkbox]{width:20px;height:20px;accent-color:var(--acc)}
+.out mark{cursor:pointer}
+.filter{width:100%;max-width:280px;border:1px solid var(--line);border-radius:8px;padding:6px 8px;background:var(--bg)}
+.hd{margin-bottom:8px}
+@media (max-width:640px){
+ main{padding:14px 12px 40px}
+ h1{font-size:1.25rem}
+ button{min-height:44px}
+ .bar button{flex:1 1 auto}
+ .bar button.main{flex:1 1 100%}
+ .bar label.opt,.bar select{min-height:40px}
+ .tw{overflow:visible}
+ table{min-width:0}
+ tr:has(>th){display:none}
+ #tbl tr:not(.grp){display:grid;grid-template-columns:auto 1fr 1.2fr auto;gap:4px 8px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)}
+ #tbl tr.grp,#tbl tr.grp td{display:block}
+ #tbl td,#risk td{border:0;padding:0}
+ #tbl td:nth-child(4){grid-column:1/-1}
+ #tbl td input[type=text]{width:100%;min-height:40px}
+ #risk tr:not(:has(>th)){display:grid;grid-template-columns:auto 1fr auto;gap:2px 8px;padding:8px 0;border-bottom:1px solid var(--line)}
+ #risk td:nth-child(4){grid-row:1;grid-column:3}
+ #risk td:nth-child(4)::before{content:'×'}
+ #risk td:nth-child(3){grid-column:1/-1;grid-row:2}
+ #risk td:nth-child(5){grid-column:1/-1;grid-row:3}
+ #risk td:nth-child(5):empty{display:none}
+ #risk td:nth-child(5):not(:empty)::before{content:'例：'}
+ .add input[type=text],.add select{flex:1 1 42%;min-width:0;min-height:40px}
+ .add button{flex:1 1 40%}
+}
+</style>
+</head>
+<body>
+<main>
+<h1>烏衣行客語拼音→Suno</h1>
+<div class="grid">
+  <section class="card">
+    <h2>客語拼音</h2>
+    <textarea id="src" spellcheck="false" autocomplete="off" autocapitalize="off" placeholder="貼上歌詞，例如：ngaiˇ oiˆ ngiˇ"></textarea>
+    <div class="bar"><button id="btnSample">載入範例</button><button id="btnClear">清空</button></div>
+  </section>
+  <section class="card">
+    <h2>Suno 版本</h2>
+    <div id="out" class="out" aria-live="polite"></div>
+    <div class="bar">
+      <button id="btnCopy" class="main">複製結果</button>
+      <label class="opt"><input type="checkbox" id="optHi" checked> 標出被改寫的字</label>
+      <label class="opt">送氣寫法
+        <select id="optAsp"><option value="k-h">k-h（預設）</option><option value="kh">kh</option><option value="k'">k'</option></select>
+      </label>
+    </div>
+    <div id="msg" class="msg"></div>
+  </section>
+</div>
+
+<section class="card">
+  <details><summary style="cursor:pointer;margin-bottom:10px"><h2 style="display:inline">唱不準風險檢查</h2></summary>
+  <div class="msg tiny" style="margin:0 0 8px">依你貼上的歌詞統計。「高」＝Suno 很可能唱歪，建議先小段試唱；標示「已處理」的表示預設規則已改寫。聲調符號 ˊ ˇ ˋ ˆ 會被移除，Suno 不會唱出字調，旋律走向要自行配合。</div>
+  <div class="tw"><table id="risk"></table></div></details>
+</section>
+
+<section class="card">
+  <details id="rulesBox" open><summary style="cursor:pointer;margin-bottom:10px"><h2 style="display:inline">對照規則表</h2></summary>
+  <div class="hd"><input type="text" id="qf" class="filter" placeholder="搜尋規則（例：ii、zh、備註）" aria-label="搜尋規則"></div>
+  <div class="tw"><table id="tbl"></table></div>
+  <div class="add">
+    <select id="nScope"><option value="whole">整音節</option><option value="init">聲母</option><option value="open">開音節</option><option value="rime">韻母</option><option value="coda">韻尾</option><option value="seq">連續音節</option></select>
+    <input type="text" id="nFrom" placeholder="客語拼音">
+    <input type="text" id="nTo" placeholder="Suno 寫法">
+    <input type="text" id="nNote" placeholder="備註（選填）">
+    <button id="btnAdd">新增規則</button>
+    <button id="btnReset">還原預設規則</button>
+  </div>
+  <div class="msg tiny">不變的部分：ng、ai、au、oi、ui、iu、eu 以外的複韻母，an、en、in、im、am、em、ong、ung 等鼻音韻母，以及 b d g m n l f h z s zh ch sh 聲母原樣保留。預設關閉的規則是「待試唱驗證」的實驗項目，自行勾選啟用。</div></details>
+</section>
+</main>
+
+<script>
+const DEFAULTS=[
+ {s:'whole',f:'e',t:'eh',n:'單獨 e（個、的）'},
+ {s:'whole',f:'m',t:'mm',n:'成音節 m（毋）'},
+ {s:'whole',f:'ng',t:'ngnh',n:'單獨 ng（吳、魚）→ ngnh'},
+ {s:'whole',f:'n',t:'n',n:'單獨 n 保持 n'},
+ 
+ {s:'whole',f:'zii',t:'資',n:'zii → 漢字'},
+ {s:'whole',f:'cii',t:'此',n:'cii → 漢字'},
+ {s:'whole',f:'sii',t:'斯',n:'sii → 漢字'},
+ {s:'whole',f:'ziin',t:'資n',n:'ziin → 漢字＋n'},
+ {s:'whole',f:'ciin',t:'此n',n:'ciin → 漢字＋n'},
+ {s:'whole',f:'siin',t:'斯n',n:'siin → 漢字＋n'},
+ {s:'whole',f:'ziim',t:'資m',n:'ziim → 漢字＋m'},
+ {s:'whole',f:'ciim',t:'此m',n:'ciim → 漢字＋m'},
+ {s:'whole',f:'siim',t:'斯m',n:'siim → 漢字＋m'},
+ {s:'whole',f:'ziid',t:'資d',n:'ziid → 漢字＋d'},
+ {s:'whole',f:'ciid',t:'此d',n:'ciid → 漢字＋d'},
+ {s:'whole',f:'siid',t:'斯d',n:'siid → 漢字＋d'},
+ {s:'whole',f:'ziib',t:'資b',n:'ziib → 漢字＋b'},
+ {s:'whole',f:'ciib',t:'此b',n:'ciib → 漢字＋b'},
+ {s:'whole',f:'siib',t:'斯b',n:'siib → 漢字＋b'},
+ {s:'whole',f:'er',t:'鵝',n:'單獨 er（小稱）→ 鵝'},
+ {s:'whole',f:'ua',t:'wa',n:'單獨 ua → wa'},
+ {s:'whole',f:'rhiui',t:'jiuy',n:'rhiui（海陸）→ jiuy'},
+ {s:'rime',f:'iui',t:'iuy',n:'iui → iuy（四縣、海陸共用）'},
+ {s:'rime',f:'ee',t:'ae',n:'ee（詔安）→ ae'},
+ {s:'rime',f:'oo',t:'o',n:'oo（詔安）→ o'},
+ {s:'whole',f:'a',t:'ah',n:'單獨 a（阿）'},
+ {s:'whole',f:'o',t:'oh',n:'單獨 o（窩）'},
+ {s:'whole',f:'hi',t:'hee',n:'單獨 hi（去、氣）'},
+ {s:'whole',f:'gu',t:'goo',n:'單獨 gu（古）'},
+ {s:'whole',f:'ia',t:'ya',n:'單獨 ia（也）'},
+ {s:'whole',f:'i',t:'yi',n:'單獨 i（衣、一）'},
+ {s:'init',f:'rhi',t:'ji',n:'rhi- 轉 ji-（日、熱）'},
+ {s:'init',f:'gi',t:'ghi',n:'gi- 加 h，避免唸成 ji'},
+ {s:'init',f:'ji',t:'zi',n:'ji- 開頭改成 zi-'},
+ {s:'init',f:'bb',t:'bh',n:'bb-（詔安）→ bh'},
+ {s:'init',f:'rhu',t:'ju',n:'rhu- 開頭改成 ju-（rhung → jung）'},
+ {s:'init',f:'si',t:'xi',n:'si- 開頭改用 xi-（舌面 ɕ）'},
+ {s:'init',f:'xi',t:'xi',n:'xi- 保護：不讓 i 被改成 ee'},
+ {s:'init',f:'q',t:'ch',n:'q（舌面送氣）→ ch，避免唸成 k'},
+ {s:'init',f:'v',t:'v',n:'v 保持 v'},
+ {s:'init',f:'c',t:'ts-h',n:'c（不含 ch）→ ts-h，送氣'},
+ {s:'init',f:'k',t:'k-h',n:'送氣 k，加 -h 防止唸成不送氣'},
+ {s:'init',f:'t',t:'t-h',n:'送氣 t'},
+ {s:'init',f:'p',t:'p-h',n:'送氣 p'},
+ {s:'init',f:'z',t:'dz',n:'z（ts 不送氣）→ dz，防止唸成有聲 z',on:false},
+ 
+ {s:'rime',f:'eu',t:'ew',n:'eu（ɛu）→ ew'},
+ {s:'open',f:'i',t:'ee',n:'輔音＋單獨 i 結尾（ti、ki、di、ji…）→ ee',on:false},
+ {s:'open',f:'o',t:'aw',n:'輔音＋o 結尾（go、ho、lo）→ aw，防唸成 oh-u',on:false},
+ {s:'open',f:'e',t:'eh',n:'輔音＋e 結尾（ge、se、he）→ eh'},
+ {s:'coda',f:'g',t:'k',n:'入聲 -g（ag、og、ig）→ -k，不含 -ng',on:false},
+ {s:'coda',f:'b',t:'p',n:'入聲 -b → -p',on:false},
+ {s:'coda',f:'d',t:'t',n:'入聲 -d → -t',on:false}
+];
+const SAMPLE=`ngaiˇ oiˆ ngiˇ ziiˊ gonˋ
+kiˊ gi hiˋ qiongˇ xiˊ
+vaˇ goˋ lo, dungˊ fungˊ cuiˆ
+hogˋ ngiabˋ shidˋ, rhidˋ gungˊ
+iuˊ iaˋ nˇ mˇ, ngˇ ngˇ`;
+const KEY='sixian-suno-rules-v3';
+const $=id=>document.getElementById(id);
+const GRP={whole:'整音節例外（整個音節剛好等於這個字才換）',init:'聲母（音節開頭，只套用第一條符合的）',open:'開音節（輔音＋該韻母結尾，只換結尾部分）',rime:'韻母（聲母之後，全部符合處都換）',coda:'韻尾（音節結尾，入聲 -b -d -g）',seq:'連續音節（同一行、以空格相隔的幾個音節一起換，左右欄都用空格分開）'};
+const mk=d=>({...d,on:d.on!==false});
+function load(){
+  try{const r=localStorage.getItem(KEY);if(!r){const o=JSON.parse(localStorage.getItem('sixian-suno-rules-v2')||'null');if(Array.isArray(o))return DEFAULTS.map(mk).concat(o.filter(x=>!DEFAULTS.some(d=>d.s===x.s&&d.f===x.f)))}if(r){const a=JSON.parse(r);if(Array.isArray(a)){for(let i=a.length-1;i>=0;i--)if((a[i].s==='rime'&&a[i].f==='ii')||(a[i].s==='seq'&&a[i].f==='ng e'))a.splice(i,1);a.forEach(x=>{if(x.s==='whole'&&typeof x.t==='string'&&x.t.charAt(0)==='私')x.t='斯'+x.t.slice(1);if(x.s==='whole'&&x.f==='ng'&&x.t==="ngh'"){x.t='ngnh';x.n='單獨 ng（吳、魚）→ ngnh'}if(x.s==='open'&&x.f==='e'&&!x.on&&(x.n||'').indexOf('防唸成')>-1){x.on=true;x.n='輔音＋e 結尾（ge、se、he）→ eh'}if(x.s==='init'&&x.f==='v'&&x.t==='w'){x.t='v';x.n='v 保持 v'}});DEFAULTS.forEach(d=>{if(!a.some(x=>x.s===d.s&&x.f===d.f))a.push(mk(d))});return a}}}catch(e){}
+  return DEFAULTS.map(mk);
+}
+let rules=load();
+function save(){try{localStorage.setItem(KEY,JSON.stringify(rules))}catch(e){}}
+
+const TONES=/[ˋˊˆˇˉ`´\u0300\u0301\u0302\u030c]/g;
+const TK=/[ˋˊˆˇˉ`´\u0300\u0301\u0302\u030c⁺+^]/g;
+function conv(w){
+  w=w.toLowerCase();
+  const act=rules.filter(r=>r.on&&r.f);
+  for(const r of act){if(r.s==='whole'&&w===r.f.toLowerCase())return r.t}
+  let head='',rest=w;
+  for(const r of act){
+    if(r.s!=='init')continue;
+    const f=r.f.toLowerCase();
+    if(!w.startsWith(f))continue;
+    if(f.length===1&&w[1]==='h')continue;
+    if(f.endsWith('i')&&w[f.length]==='i')continue;
+    head=r.t;rest=w.slice(f.length);break;
+  }
+  for(const r of act){if(r.s==='rime')rest=rest.split(r.f.toLowerCase()).join(r.t)}
+  for(const r of act){
+    if(r.s!=='open')continue;
+    const f=r.f.toLowerCase(),c=w.slice(0,-f.length);
+    if(w.endsWith(f)&&c&&!/[aeiou]/.test(c)&&rest.endsWith(f))rest=rest.slice(0,rest.length-f.length)+r.t;
+  }
+  for(const r of act){
+    if(r.s!=='coda')continue;
+    const f=r.f.toLowerCase();
+    if(rest.endsWith(f)&&!(f==='g'&&rest.endsWith('ng')))rest=rest.slice(0,rest.length-f.length)+r.t;
+  }
+  return head+rest;
+}
+function asp(s){
+  const m=$('optAsp').value;
+  if(m==='k-h')return s;
+  return s.replace(/\b(ts|[kpt])-h/g,m==='kh'?'$1h':"$1'");
+}
+function convertText(text){
+  const orig=text.replace(/([a-z])[1-9]\b/gi,'$1');
+  const parts=[];let last=0,m;
+  const re=/[A-Za-z]+[ˋˊˆˇˉ`´\u0300\u0301\u0302\u030c⁺+^]*/g;
+  while((m=re.exec(orig))){
+    if(m.index>last)parts.push({txt:orig.slice(last,m.index).replace(TONES,''),ch:false});
+    const o=m[0].replace(TK,'');
+    const c=asp(conv(o));
+    parts.push({txt:c,ch:c!==o.toLowerCase(),o:m[0],w:o.toLowerCase()});
+    last=m.index+m[0].length;
+  }
+  if(last<orig.length)parts.push({txt:orig.slice(last).replace(TONES,''),ch:false});
+  const idx=[];parts.forEach((p,i)=>{if(p.w)idx.push(i)});
+  rules.filter(r=>r.on&&r.s==='seq'&&r.f).forEach(r=>{
+    const fs=r.f.toLowerCase().split(/\s+/),ts=r.t.split(/\s+/);
+    if(fs.length!==ts.length)return;
+    for(let a=0;a+fs.length<=idx.length;a++){
+      let ok=true;
+      for(let j=0;j<fs.length&&ok;j++){
+        if(parts[idx[a+j]].w!==fs[j])ok=false;
+        else if(j&&!(idx[a+j]===idx[a+j-1]+2&&/^[ \t]+$/.test(parts[idx[a+j-1]+1].txt)))ok=false;
+      }
+      if(ok)fs.forEach((_,j)=>{const p=parts[idx[a+j]];p.txt=asp(ts[j]);p.ch=true});
+    }
+  });
+  return parts;
+}
+const esc=s=>s.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+const RISKS=[
+ ['h','ii（ɨ）',/ii/,'zii、cii、sii 及帶 n、m、d、b 的音節已改成漢字（資、此、斯）；其餘含 ii 的音節不改寫。','漢字'],
+ ['h','z（不送氣 ts）',/^z(?!h)/,'可能被唱成有聲 /z/ 而非 ts。預設不改，若歪可啟用 z→dz，或改寫 ts。',''],
+ ['h','j / x（舌面音）',/^[jx]/,'英文沒有 ɕ、tɕ；x 可能唸成 ks 或 z。ji→zi、si→xi 已處理，其餘請試唱。','ji→zi'],
+ ['h','入聲尾 -b -d -g',/[bdg]$/,'尾音可能被吞掉或加上「uh」釋放音；-g 還會和 -ng 混淆。可啟用「韻尾」規則改 -p -t -k，或在尾音後不放長音。',''],
+ ['m','q（舌面送氣）',/^q/,'會被唸成 k；已改 ch，但仍缺送氣。','q→ch'],
+ ['m','b d g（不送氣清音）',/^[bdg]/,'客語是清音，Suno 會唱成英文有聲 b d g，聽起來偏重。gi 已改 ghi。','gi→ghi'],
+ ['m','輔音＋o 結尾',/^[^aeiou]+o$/,'go、ho、lo 常被唱成雙元音 oh-u。可啟用 o→aw。',''],
+ ['m','輔音＋e 結尾',/^[^aeiou]+e$/,'se、he 易唱成 see / say（ɛ 不是 e）。已改 eh。','e→eh'],
+ ['m','成音節 m / ng',/^(m|ng)$/,'沒有母音的音節，Suno 常跳過。m 已改 mm，單獨 ng 已改 ngnh。','m→mm'],
+ ['m','輔音＋i 結尾',/^[^aeiou]+i$/,'ti、ki、ji 的 i 可能唱成 eye。i→ee 預設關閉，需要時再啟用。',''],
+ ['m','ng- 開頭',/^ng/,'英文詞首沒有 ng，可能掉成 n 或 g；ngai 易唱成 eye。若歪可手動改 ngh- 或 n-g-。',''],
+ ['m','v-（ʋ）',/^v/,'唸成英文 v（咬唇）可能偏重；目前保持 v，若不準可改 w。',''],
+ ['l','eu / ieu',/eu/,'ɛu 不是英文 yew；已改 ew，ieu 變 iew。','eu→ew'],
+ ['m','zh- / rh-（海陸）',/^(zh|rh)/,'zh 可能被唸成法文 j（azure），rh 可能唸成 r；目前 zh 保持原樣，rhi 已改 ji，其餘待試唱。','rhi→ji'],
+ ['m','bb-（詔安）',/^bb/,'雙唇濁塞音，Suno 沒有對應寫法；已改 bh。','bb→bh'],
+ ['m','ee / oo（詔安）',/ee|oo/,'央元音與 ɔ 英文易唸歪；已改 ae、o。','ee→ae'],
+ ['l','ch- / sh-（海陸）',/^(ch|sh)/,'通常可直接唱。',''],
+ ['m','er（海陸小稱）',/er$/,'單獨 er 已改 鵝；其他含 er 的音節保持原樣，待試唱。','er→鵝'],
+ ['m','iui（海陸）',/iui/,'iui 已改 iuy，rhiui 已改 jiuy。','iui→iuy']
+];
+function lvTxt(l){return{h:'高',m:'中',l:'低'}[l]}
+function riskRender(parts){
+  const syl=parts.filter(p=>p.w).map(p=>p.w);
+  let h='<tr><th>風險</th><th>音</th><th>說明與對策</th><th>本次出現</th><th>例字</th></tr>';
+  RISKS.forEach(r=>{
+    const hit=syl.filter(w=>r[2].test(w));
+    const ex=[...new Set(hit)].slice(0,5).join('、');
+    h+='<tr class="'+(hit.length?'hit':'')+'"><td class="lv '+r[0]+'">'+lvTxt(r[0])+'</td><td class="f">'+esc(r[1])+'</td><td>'+esc(r[3])+(r[4]?' <span class="tiny">（'+esc(r[4])+'）</span>':'')+'</td><td>'+hit.length+'</td><td>'+esc(ex)+'</td></tr>';
+  });
+  $('risk').innerHTML=h;
+}
+function run(){
+  saveDraft();
+  const parts=convertText($('src').value);
+  $('out').className='out'+($('optHi').checked?'':' plain');
+  $('out').innerHTML=parts.map(p=>p.ch?'<mark title="'+esc(p.o)+'">'+esc(p.txt)+'</mark>':esc(p.txt)).join('');
+  $('out').dataset.plain=parts.map(p=>p.txt).join('');
+  riskRender(parts);
+}
+let qv='';const vis=r=>!qv||(r.f+' '+r.t+' '+(r.n||'')).toLowerCase().includes(qv);
+function render(){
+  let h='<tr><th>啟用</th><th>客語拼音</th><th>Suno 寫法</th><th>備註</th><th></th></tr>';
+  ['whole','seq','init','open','rime','coda'].forEach(s=>{
+    h+=rules.some(r=>r.s===s&&vis(r))?'<tr class="grp"><td colspan="5">'+GRP[s]+'</td></tr>':'';
+    rules.forEach((r,i)=>{if(r.s!==s||!vis(r))return;
+      h+='<tr class="'+(r.on?'':'off')+'"><td><input type="checkbox" data-i="'+i+'" data-k="on"'+(r.on?' checked':'')+' aria-label="啟用"></td>'
+      +'<td class="f">'+esc(r.f)+'</td>'
+      +'<td><input type="text" data-i="'+i+'" data-k="t" value="'+esc(r.t)+'" aria-label="Suno 寫法"></td>'
+      +'<td class="tiny">'+esc(r.n||'')+'</td>'
+      +'<td>'+(DEFAULTS.some(d=>d.s===r.s&&d.f===r.f)?'':'<button class="del" data-del="'+i+'">刪除</button>')+'</td></tr>';
+    });
+  });
+  $('tbl').innerHTML=h;
+}
+$('tbl').addEventListener('input',e=>{
+  const i=e.target.dataset.i;if(i==null)return;
+  rules[i][e.target.dataset.k]=e.target.dataset.k==='on'?e.target.checked:e.target.value;
+  save();run();if(e.target.dataset.k==='on')render();
+});
+$('tbl').addEventListener('click',e=>{
+  const d=e.target.dataset.del;if(d==null)return;
+  rules.splice(+d,1);save();render();run();
+});
+$('btnAdd').onclick=()=>{
+  const f=$('nFrom').value.trim().toLowerCase(),t=$('nTo').value.trim();
+  if(!f||!t){setMsg('請填「客語拼音」與「Suno 寫法」兩欄。',true);return}
+  rules.push({s:$('nScope').value,f,t,n:$('nNote').value.trim()||'自訂',on:true});
+  $('nFrom').value=$('nTo').value=$('nNote').value='';
+  save();render();run();setMsg('已新增規則：'+f+' → '+t);
+};
+let rt;$('btnReset').onclick=function(){if(!rt){this.textContent='再按一次確認還原';rt=setTimeout(()=>{rt=0;this.textContent='還原預設規則'},3000);return}clearTimeout(rt);rt=0;this.textContent='還原預設規則';rules=DEFAULTS.map(mk);save();render();run();setMsg('已還原預設規則。')};
+$('qf').addEventListener('input',e=>{qv=e.target.value.trim().toLowerCase();render()});
+$('out').addEventListener('click',e=>{const m=e.target.closest('mark');if(m)setMsg('原文：'+m.title+' → '+m.textContent)});
+$('btnSample').onclick=()=>{$('src').value=SAMPLE;run();setMsg('已載入範例（僅為測試用，非實際歌詞）。')};
+$('btnClear').onclick=()=>{$('src').value='';run();setMsg('')};
+$('btnCopy').onclick=async()=>{
+  const t=$('out').dataset.plain||'';
+  try{await navigator.clipboard.writeText(t);setMsg('已複製。')}
+  catch(e){const r=document.createRange();r.selectNodeContents($('out'));const s=getSelection();s.removeAllRanges();s.addRange(r);setMsg('瀏覽器不允許自動複製，已選取結果，請手動複製。',true)}
+};
+function setMsg(t,bad){const m=$('msg');m.textContent=t;m.className='msg'+(bad?' bad':'')}
+$('src').addEventListener('input',run);
+$('optHi').onchange=run;$('optAsp').onchange=run;
+function saveDraft(){try{localStorage.setItem('sixian-suno-draft',JSON.stringify({s:$('src').value,h:$('optHi').checked,a:$('optAsp').value}))}catch(e){}}
+try{const d=JSON.parse(localStorage.getItem('sixian-suno-draft')||'null');if(d){$('src').value=d.s||'';$('optHi').checked=d.h!==false;$('optAsp').value=d.a||'k-h'}}catch(e){}
+render();run();
+if(matchMedia('(max-width:760px)').matches)$('rulesBox').open=false;
+</script>
+</body>
+</html>
