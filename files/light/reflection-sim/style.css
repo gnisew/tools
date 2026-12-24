@@ -20,7 +20,7 @@ body {
 }
 
 .top-bar {
-    height: 50px;
+    height: 60px;
     background: #1e293b;
     border-bottom: 1px solid #334155;
     display: flex;

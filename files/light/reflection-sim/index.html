@@ -11,12 +11,16 @@
 <body>
 
 <div id="app">
+    <!-- [修改] 頂列：模式按鈕移到右上角 -->
     <div class="top-bar">
-        <a href="../index.html" class="flex items-center gap-2 px-3 py-1.5 bg-slate-700 hover:bg-slate-600 rounded text-sm font-bold transition">
-            <span>⬅ 返回選單</span>
-        </a>
-        <div class="absolute left-1/2 transform -translate-x-1/2 text-sm md:text-base font-bold text-slate-200 pointer-events-none">
-            拖曳光源或鏡子邊緣以觀察反射變化
+        <a href="../index.html" class="px-3 py-2 bg-slate-700 hover:bg-slate-600 rounded text-base font-bold whitespace-nowrap">⬅<span class="hidden sm:inline"> 返回選單</span></a>
+        <div class="hidden lg:block absolute left-1/2 -translate-x-1/2 text-lg font-bold text-slate-200 pointer-events-none">
+            {{ { explore: '拖曳光源或鏡子圓點，觀察反射', guess: '猜猜入射角是幾度', target: '拖曳鏡子圓點，讓反射光打中靶心' }[game.mode] }}
+        </div>
+        <div class="flex gap-1 sm:gap-2">
+            <button v-for="m in [['explore','觀察'],['guess','猜角度'],['target','打靶']]" :key="m[0]"
+                    @click="setMode(m[0])" class="px-3 sm:px-4 py-2 rounded text-base font-bold whitespace-nowrap"
+                    :class="game.mode === m[0] ? 'bg-yellow-400 text-slate-900' : 'bg-slate-700'">{{ m[1] }}</button>
         </div>
     </div>
 
@@ -31,11 +35,12 @@
             @contextmenu.prevent>
         </canvas>
 
-        <div class="absolute top-20 left-4 z-40 flex flex-col gap-3 select-none">
+        <!-- [修改] 加上 v-show：遊戲中隱藏勾選框 -->
+        <div v-show="game.mode === 'explore'" class="absolute top-4 left-4 z-40 flex flex-col gap-3 select-none">
             <label class="flex items-center gap-2 cursor-pointer group opacity-90 hover:opacity-100 transition">
                 <input type="checkbox" v-model="simParams.showAngles" 
-                       class="w-5 h-5 cursor-pointer rounded border-slate-500 bg-slate-700/50 accent-yellow-400">
-                <span class="font-bold text-sm tracking-wide text-yellow-400" 
+                       class="w-6 h-6 cursor-pointer rounded border-slate-500 bg-slate-700/50 accent-yellow-400">
+                <span class="font-bold text-lg text-yellow-400" 
                       style="text-shadow: 0 2px 4px rgba(0,0,0,0.8)">
                     顯示角度
                 </span>
@@ -43,13 +48,32 @@
 
             <label class="flex items-center gap-2 cursor-pointer group opacity-90 hover:opacity-100 transition">
                 <input type="checkbox" v-model="simParams.showLabels" 
-                       class="w-5 h-5 cursor-pointer rounded border-slate-500 bg-slate-700/50 accent-cyan-400">
-                <span class="font-bold text-sm tracking-wide text-cyan-400" 
+                       class="w-6 h-6 cursor-pointer rounded border-slate-500 bg-slate-700/50 accent-cyan-400">
+                <span class="font-bold text-lg text-cyan-400" 
                       style="text-shadow: 0 2px 4px rgba(0,0,0,0.8)">
                     顯示標籤
                 </span>
             </label>
         </div>
+
+        <!-- [修改] 遊戲控制：浮在角落，不占版面 -->
+        <template v-if="game.mode !== 'explore'">
+            <div class="absolute top-2 left-3 px-3 py-1 rounded-lg bg-slate-800/80 text-lg font-bold pointer-events-none">
+                第 {{ game.round }} 題　<span class="text-yellow-300">{{ game.score }} 分</span>
+            </div>
+            <div v-if="game.mode === 'guess' || game.message"
+                 class="absolute bottom-4 left-3 right-32 sm:right-auto sm:w-72 p-3 rounded-xl bg-slate-800/90 text-lg font-bold">
+                <div v-if="game.message" class="text-yellow-300 leading-snug" aria-live="polite">{{ game.message }}</div>
+                <label v-else class="block">
+                    我猜 <span class="text-2xl text-yellow-300">{{ game.guess }}°</span>
+                    <input type="range" min="0" max="90" v-model.number="game.guess" class="block w-full h-8 accent-yellow-400">
+                </label>
+            </div>
+            <button @click="game.answered ? nextRound() : submit()"
+                    class="absolute bottom-4 right-4 w-24 h-24 rounded-full bg-cyan-500 border-4 border-cyan-200 text-slate-900 text-xl font-bold shadow-lg">
+                {{ !game.answered ? (game.mode === 'guess' ? '送出' : '發射') : '下一題' }}
+            </button>
+        </template>
     </div>
 </div>
 

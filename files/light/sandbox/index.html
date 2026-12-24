@@ -15,11 +15,16 @@
         <a href="../index.html" class="flex items-center gap-2 px-3 py-1.5 bg-slate-700 hover:bg-slate-600 rounded text-sm font-bold transition">
             <span>⬅ 返回選單</span>
         </a>
-        <div class="absolute left-1/2 transform -translate-x-1/2 text-sm md:text-base font-bold text-slate-200 pointer-events-none">
-            拖曳物件中心可移動，拖曳邊緣/箭頭可旋轉
+        <div class="hint">
+            <template v-if="mode === 'sandbox'">拖曳物件中心可移動，拖曳邊緣/箭頭可旋轉</template>
+            <template v-else>第 {{ levelNo }} 關　獵物 {{ hitCount }}/{{ preyCount }}　發射 {{ shots }} 次<div v-if="levelNo === 1">用鏡子反射，繞過牆照到怪獸</div></template>
         </div>
-        <div class="text-xs text-slate-400">
-            鏡子: {{ sandbox.mirrors.length }}/6
+        <div class="flex items-center gap-3">
+            <div class="text-xs text-slate-400">鏡子: {{ scene.mirrors.length }}/{{ maxMirrors }}</div>
+            <div class="mode-switch">
+                <button :class="{ active: mode === 'sandbox' }" @click="setMode('sandbox')">展示</button>
+                <button :class="{ active: mode === 'game' }" @click="setMode('game')">遊戲</button>
+            </div>
         </div>
     </div>
 
@@ -34,19 +39,32 @@
             @contextmenu.prevent>
         </canvas>
 
-        <div class="sandbox-controls">
-            <button class="icon-btn" @click="toggleSandboxLight" :class="sandbox.source.isOn ? 'text-yellow-400' : 'text-slate-500'">
-                <span>{{ sandbox.source.isOn ? '☀' : '☾' }}</span>
-                <div>光源{{ sandbox.source.isOn ? '開' : '關' }}</div>
+        <div class="win-box" v-if="won">
+            <div>🎉 全部照到了！</div>
+            <button @click="nextLevel">下一關</button>
+        </div>
+
+        <div class="sandbox-controls" :class="{ compact: mode === 'game' }">
+            <button class="icon-btn" v-if="mode === 'sandbox'" @click="toggleSandboxLight" :class="scene.source.isOn ? 'text-yellow-400' : 'text-slate-500'">
+                <span>{{ scene.source.isOn ? '☀' : '☾' }}</span>
+                <div>光源{{ scene.source.isOn ? '開' : '關' }}</div>
+            </button>
+            <button class="icon-btn fire" v-else @click="fire" :disabled="firing || won">
+                <span class="text-yellow-400">⚡</span>
+                <div>發射</div>
             </button>
             <div class="w-px h-8 bg-slate-600"></div>
-            <button class="icon-btn" @click="addMirror" :disabled="sandbox.mirrors.length >= 6">
+            <button class="icon-btn" @click="addMirror" title="加鏡子" aria-label="加鏡子" :disabled="scene.mirrors.length >= maxMirrors">
                 <span class="text-green-400">＋</span>
                 <div>加鏡子</div>
             </button>
-            <button class="icon-btn" @click="removeMirror" :disabled="sandbox.mirrors.length <= 0">
+            <button class="icon-btn" @click="removeMirror" title="移除鏡子" aria-label="移除鏡子" :disabled="scene.mirrors.length <= 0">
                 <span class="text-red-400">－</span>
                 <div>移除</div>
+            </button>
+            <button class="icon-btn" v-if="mode === 'game'" @click="loadLevel" title="重玩" aria-label="重玩">
+                <span class="text-sky-400">↻</span>
+                <div>重玩</div>
             </button>
         </div>
     </div>

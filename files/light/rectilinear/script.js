@@ -1,4 +1,4 @@
-const { createApp, ref, onMounted, onUnmounted, nextTick } = Vue;
+const { createApp, ref, onMounted } = Vue;
 
 // 整合 RectilinearGame 邏輯物件
 const RectilinearGame = {
@@ -11,26 +11,37 @@ const RectilinearGame = {
             target: { x: width - 80, y: height / 2, emoji: '🐱', size: 50 },
             walls: [],
             raySegments: [],
-            isHit: false
+            isHit: false,
+            showRay: false, // 【新增】按發射才顯示光線
+            shots: 0        // 【新增】本關發射次數
         };
     },
+    // 【修改】先決定一條「正確光線」，再依它擺放目標
     generateLevel(game, width, height) {
         game.state = 'playing';
         game.isHit = false;
-        game.target.y = 100 + Math.random() * (height - 200);
+        game.showRay = false;
+        game.shots = 0;
         game.target.emoji = ['🐱', '🐰', '🦊', '🐸', '🐼', '🦄', '🦖', '🐥', '🐯', '🦁'][Math.floor(Math.random() * 10)];
-        game.source.y = 100 + Math.random() * (height - 200);
+        const margin = Math.min(100, height * 0.2);
+        const range = height - margin * 2;
+        const randomY = () => margin + Math.random() * range;
+        const dx = game.target.x - game.source.x;
+        let targetY;
+        do {
+            game.source.y = randomY();
+            const deg = Math.round(Math.atan2(randomY() - game.source.y, dx) * 360 / Math.PI) / 2; // 0.5 度為單位
+            game.solution = deg * Math.PI / 180;
+            targetY = game.source.y + dx * Math.tan(game.solution);
+        } while (targetY < margin || targetY > height - margin || Math.abs(targetY - game.source.y) < range * 0.25);
+        game.target.y = targetY;
         game.source.angle = 0;
-        const wallXPositions = [width * 0.25, width * 0.5, width * 0.75];
-        game.walls = wallXPositions.map((x, i) => {
-            const currentHoleSize = Math.max(30, 80 - (game.level * 10));
-            return {
-                x: x,
-                holeY: 150 + Math.random() * (height - 300),
-                holeSize: currentHoleSize,
-                id: i
-            };
-        });
+
+        // 【修改】三個孔都隨機位置，全部可拖曳
+        const holeSize = Math.max(30, 80 - game.level * 10);
+        game.walls = [0.25, 0.5, 0.75].map((ratio, id) => (
+            { x: width * ratio, id, holeSize, holeY: randomY() }
+        ));
     },
     updateRay(game, width) {
         let currX = game.source.x, currY = game.source.y;
@@ -74,7 +85,7 @@ const RectilinearGame = {
         if (game.isHit) { ctx.shadowBlur = 30; ctx.shadowColor = '#fbbf24'; }
         ctx.fillText(game.target.emoji, game.target.x, game.target.y); ctx.restore();
         const seg = game.raySegments[0];
-        if (seg) {
+        if (seg && game.showRay) { // 【修改】
             ctx.save(); ctx.lineWidth = 4; ctx.strokeStyle = game.isHit ? '#fbbf24' : '#fef08a';
             ctx.shadowBlur = game.isHit ? 20 : 5; ctx.shadowColor = '#facc15';
             ctx.beginPath(); ctx.moveTo(seg.x1, seg.y1); ctx.lineTo(seg.x2, seg.y2); ctx.stroke();
@@ -82,6 +93,8 @@ const RectilinearGame = {
         }
         ctx.save();
         ctx.translate(game.source.x, game.source.y); ctx.rotate(game.source.angle);
+        ctx.strokeStyle = '#fef08a'; ctx.lineWidth = 3; // 【新增】短短的瞄準線
+        ctx.beginPath(); ctx.moveTo(18, 0); ctx.lineTo(55, 0); ctx.stroke();
         ctx.fillStyle = '#facc15'; ctx.beginPath(); ctx.arc(0, 0, 18, 0, Math.PI * 2); ctx.fill();
         ctx.fillStyle = '#475569'; ctx.fillRect(-25, -10, 25, 20); ctx.restore();
     }
@@ -95,7 +108,11 @@ createApp({
         const rectGame = ref(null);
         const isDragging = ref(false);
         const dragTarget = ref(null);
-        let winAnimFrameId = null;
+        // 【修改】重畫集中在同一個函式
+        const redraw = () => {
+            RectilinearGame.updateRay(rectGame.value, width);
+            RectilinearGame.draw(ctx, rectGame.value, width, height);
+        };
 
         const resizeCanvas = () => {
             if (!containerRef.value) return;
@@ -104,63 +121,83 @@ createApp({
             canvasRef.value.width = width;
             canvasRef.value.height = height;
             ctx = canvasRef.value.getContext('2d');
-            if (!rectGame.value) {
-                rectGame.value = RectilinearGame.setup(width, height);
-                RectilinearGame.generateLevel(rectGame.value, width, height);
-            }
-            RectilinearGame.updateRay(rectGame.value, width);
-            RectilinearGame.draw(ctx, rectGame.value, width, height);
+            const old = rectGame.value;
+            const game = RectilinearGame.setup(width, height);
+            if (old) { game.level = old.level; game.score = old.score; } // 【修改】縮放視窗時保留進度並重出題
+            rectGame.value = game;
+            RectilinearGame.generateLevel(rectGame.value, width, height);
+            redraw();
         };
 
-        const handleStart = (e) => {
+        const getPoint = (e) => {
             const r = canvasRef.value.getBoundingClientRect();
-            const p = { x: e.clientX - r.left, y: e.clientY - r.top };
+            return { x: e.clientX - r.left, y: e.clientY - r.top };
+        };
+
+        // 【修改】只能拖曳孔洞，不能再拖光源
+        const handleStart = (e) => {
             const g = rectGame.value;
-            if (Math.hypot(p.x - g.source.x, p.y - g.source.y) < 40) {
-                isDragging.value = true; dragTarget.value = { type: 'rect_source' };
-            } else {
-                for (let wall of g.walls) {
-                    if (Math.hypot(p.x - wall.x, p.y - wall.holeY) < 35) {
-                        isDragging.value = true; dragTarget.value = { type: 'rect_wall', id: wall.id };
-                        break;
-                    }
-                }
-            }
+            if (g.state !== 'playing') return;
+            const p = getPoint(e);
+            const wall = g.walls.find(w => Math.hypot(p.x - w.x, p.y - w.holeY) < 35);
+            if (wall) { isDragging.value = true; dragTarget.value = wall.id; }
         };
 
         const handleMove = (e) => {
-            if (!isDragging.value) return;
-            const r = canvasRef.value.getBoundingClientRect();
-            const p = { x: e.clientX - r.left, y: e.clientY - r.top };
             const g = rectGame.value;
-            if (g.state === 'win') return;
-
-            if (dragTarget.value.type === 'rect_source') {
-                g.source.angle = Math.atan2(p.y - g.source.y, p.x - g.source.x);
-            } else if (dragTarget.value.type === 'rect_wall') {
-                const wall = g.walls.find(w => w.id === dragTarget.value.id);
-                if (wall) wall.holeY = Math.max(50, Math.min(height - 50, p.y));
-            }
-            RectilinearGame.updateRay(g, width);
-            if (g.isHit && g.state === 'playing') {
-                g.state = 'win'; g.score += 20;
-                setTimeout(() => {
-                    g.level++;
-                    RectilinearGame.generateLevel(g, width, height);
-                    RectilinearGame.updateRay(g, width);
-                    RectilinearGame.draw(ctx, g, width, height);
-                }, 800);
-            }
-            RectilinearGame.draw(ctx, g, width, height);
+            if (!isDragging.value || g.state !== 'playing') return;
+            const wall = g.walls.find(w => w.id === dragTarget.value);
+            wall.holeY = Math.max(50, Math.min(height - 50, getPoint(e).y));
+            g.showRay = false;
+            redraw();
         };
 
         const handleEnd = () => { isDragging.value = false; dragTarget.value = null; };
 
+        // 【新增】按鈕調整角度（負數向上，正數向下）
+        const adjustAngle = (deg) => {
+            const g = rectGame.value;
+            if (g.state !== 'playing') return;
+            const next = Math.max(-60, Math.min(60, g.source.angle * 180 / Math.PI + deg));
+            g.source.angle = next * Math.PI / 180;
+            g.showRay = false;
+            redraw();
+        };
+
+        // 【新增】發射：這時才判定是否命中
+        const fire = () => {
+            const g = rectGame.value;
+            if (g.state !== 'playing') return;
+            g.shots++;
+            g.showRay = true;
+            redraw();
+            if (!g.isHit) return;
+            g.state = 'win';
+            g.score += g.shots === 1 ? 30 : g.shots === 2 ? 20 : 10;
+            setTimeout(() => {
+                if (rectGame.value !== g) return;
+                g.level++;
+                RectilinearGame.generateLevel(g, width, height);
+                redraw();
+            }, 1200);
+        };
+
+        // 【新增】鍵盤操作
+        const handleKey = (e) => {
+            const step = e.shiftKey ? 2 : 0.5;
+            if (e.key === 'ArrowUp') adjustAngle(-step);
+            else if (e.key === 'ArrowDown') adjustAngle(step);
+            else if (e.code === 'Space') fire();
+            else return;
+            e.preventDefault();
+        };
+
         onMounted(() => {
             resizeCanvas();
             window.addEventListener('resize', resizeCanvas);
+            window.addEventListener('keydown', handleKey); // 【新增】
         });
 
-        return { containerRef, canvasRef, rectGame, handleStart, handleMove, handleEnd };
+        return { containerRef, canvasRef, rectGame, handleStart, handleMove, handleEnd, adjustAngle, fire };
     }
 }).mount('#app');

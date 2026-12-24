@@ -10,7 +10,8 @@ createApp({
         const hunter = ref({
             sourceX: 100, mirrorX: 0, score: 0,
             monster: { x: 0, y: 0, emoji: '👾', dead: false },
-            isFiring: false, rayProgress: 0, fullPath: null, hitMonster: false
+            isFiring: false, rayProgress: 0, fullPath: null, hitMonster: false,
+            walls: [], stopAt: Infinity // 【新增】
         });
 
         const isDragging = ref(false);
@@ -28,17 +29,102 @@ createApp({
             return { x1: cx - dx, y1: cy - dy, x2: cx + dx, y2: cy + dy };
         };
 
+        // 【新增】鏡子與獵物的最小水平距離
+        const getGap = () => Math.min(150, width * 0.15);
+
+        // 【新增】限制鏡子位置：不超出邊界，也不進入獵物下方的禁區
+        const clampMirrorX = (x) => {
+            const min = width * 0.1, max = width * 0.9;
+            const mx = hunter.value.monster.x, gap = getGap();
+            x = Math.max(min, Math.min(max, x));
+            if (Math.abs(x - mx) >= gap) return x;
+            const left = mx - gap, right = mx + gap;
+            if (left < min) return right;
+            if (right > max) return left;
+            return x < mx ? left : right;
+        };
+
+        // 【新增】結束本次射擊，1.5 秒後清除光線
+        const endShot = () => {
+            draw();
+            hunter.value.isFiring = false;
+            setTimeout(() => {
+                if (!hunter.value.isFiring) { hunter.value.rayProgress = 0; draw(); }
+            }, 1500);
+        };
+
+        // 【新增】線段 a→b 碰到水平牆時，回傳比例 t (0~1)；沒碰到回傳 Infinity
+        const wallHit = (a, b, w) => {
+            const t = (w.y - a.y) / (b.y - a.y);
+            if (t < 0 || t > 1) return Infinity;
+            const x = a.x + (b.x - a.x) * t;
+            return (x >= w.x1 - 6 && x <= w.x2 + 6) ? t : Infinity;
+        };
+
+        // 【修改】隨機產生指定數量的牆 (避開獵物)
+        const randomWalls = (count) => {
+            const mn = hunter.value.monster, cy = height * 0.8;
+            const top = 120, bottom = cy - 60;
+            const walls = [];
+            for (let i = 0; i < 50 && walls.length < count; i++) {
+                const len = Math.max(60, Math.min(180, width * (0.08 + Math.random() * 0.08)));
+                const x1 = Math.random() * (width - len), x2 = x1 + len;
+                const y = top + Math.random() * (bottom - top);
+                const nearX = Math.max(x1, Math.min(x2, mn.x));
+                const apart = walls.every(w => Math.abs(w.y - y) >= 80); // 【新增】兩道牆上下錯開
+                if (apart && Math.hypot(nearX - mn.x, y - mn.y) > 60) walls.push({ x1, x2, y });
+            }
+            return walls;
+        };
+
+        // 【新增】檢查題目：open = 打得到的鏡子位置數，blocked = 被牆擋掉的數量
+        const checkLevel = (walls) => {
+            const mn = hunter.value.monster, cy = height * 0.8, gap = getGap();
+            const k = (cy - 60) / (cy - mn.y);
+            let open = 0, blocked = 0;
+            for (let mx = width * 0.1; mx <= width * 0.9; mx += 5) {
+                if (Math.abs(mx - mn.x) < gap) continue;
+                const sx = mx - (mn.x - mx) * k; // 反推能命中的光源位置
+                if (sx < 30 || sx > width - 30) continue;
+                const src = { x: sx, y: 60 }, hit = { x: mx, y: cy };
+                const isBlocked = walls.some(w => wallHit(src, hit, w) <= 1 || wallHit(hit, mn, w) <= 1);
+                isBlocked ? blocked++ : open++;
+            }
+            return { open, blocked };
+        };
+
         const generateMonster = () => {
             const margin = 50;
             const myLimit = height * 0.8;
-            hunter.value.monster = {
-                x: margin + Math.random() * (width - 2 * margin),
-                y: margin + Math.random() * (myLimit - 180),
-                emoji: monsterEmojis[Math.floor(Math.random() * monsterEmojis.length)],
-                dead: false
-            };
+            // 【新增】獵物離鏡面要夠高，避免窄螢幕出現打不到的位置
+            const gap = getGap();
+            const minH = Math.max(130, (myLimit - 60) * gap / (width / 2 - 30 - gap));
+            // 【修改】依分數決定牆數：0~2 分沒有牆、3~5 分 1 道、6 分起 1~2 道
+            const score = hunter.value.score;
+            let count = score < 3 ? 0 : score < 6 ? 1 : (Math.random() < 0.5 ? 1 : 2);
+            let walls = [];
+            for (let i = 0; i < 300; i++) {
+                // 兩道牆一直抽不到合格題目時，退回一道牆
+                if (i === 200) count = Math.min(count, 1);
+                hunter.value.monster = {
+                    x: margin + Math.random() * (width - 2 * margin),
+                    y: margin + Math.random() * Math.max(0, myLimit - minH - margin), // 【修改】
+                    emoji: monsterEmojis[Math.floor(Math.random() * monsterEmojis.length)],
+                    dead: false
+                };
+                if (!count) { if (checkLevel([]).open >= 6) break; continue; } // 【修改】沒有牆也要確認打得到
+                const candidate = randomWalls(count);
+                const { open, blocked } = checkLevel(candidate);
+                // 【修改】保留足夠的解法，兩道牆時要求更寬鬆 (至少保留一半)
+                const keep = candidate.length === 2 ? 0.5 : 0.4;
+                if (candidate.length === count && blocked > 0 && open >= Math.max(6, (open + blocked) * keep)) {
+                    walls = candidate; break;
+                }
+            }
+            hunter.value.walls = walls;
             hunter.value.hitMonster = false;
             hunter.value.rayProgress = 0;
+            hunter.value.mirrorX = clampMirrorX(hunter.value.mirrorX); // 【新增】
             draw();
         };
 
@@ -67,6 +153,17 @@ createApp({
             hunter.value.rayProgress += 25; // 調整飛行速度
             const path = hunter.value.fullPath;
             const totalLen = path.len1 + path.len2;
+            // 【新增】光線最遠只能走到牆面
+            hunter.value.rayProgress = Math.min(hunter.value.rayProgress, hunter.value.stopAt);
+
+            // 【新增】入射光直接打到獵物：擋住光線，不算分
+            const m = hunter.value.monster;
+            if (!m.dead && hunter.value.rayProgress <= path.len1) {
+                const r = hunter.value.rayProgress / path.len1;
+                const x = path.start.x + (path.hit.x - path.start.x) * r;
+                const y = path.start.y + (path.hit.y - path.start.y) * r;
+                if (Math.hypot(x - m.x, y - m.y) < 35) { endShot(); return; }
+            }
 
             // 碰撞偵測 (擊中怪物判定)
             if (!hunter.value.hitMonster && hunter.value.rayProgress > path.len1) {
@@ -88,13 +185,10 @@ createApp({
             }
 
             draw();
-            if (hunter.value.rayProgress < totalLen && !hunter.value.hitMonster) {
+            if (hunter.value.rayProgress < Math.min(totalLen, hunter.value.stopAt) && !hunter.value.hitMonster) { // 【修改】
                 animationFrameId = requestAnimationFrame(hunterLoop);
             } else {
-                hunter.value.isFiring = false;
-                setTimeout(() => { 
-                    if(!hunter.value.isFiring) { hunter.value.rayProgress = 0; draw(); } 
-                }, 1500); // 讓玩家看清楚路徑後再消失
+                endShot(); // 【修改】改用共用函式
             }
         };
 
@@ -102,6 +196,12 @@ createApp({
             if (hunter.value.isFiring) return;
             hunter.value.isFiring = true;
             hunter.value.fullPath = calculateHunterPath();
+            // 【新增】發射時先算出第一個撞牆的距離
+            const { start, hit, end, len1, len2 } = hunter.value.fullPath;
+            hunter.value.stopAt = Math.min(Infinity, ...hunter.value.walls.map(w => {
+                const t1 = wallHit(start, hit, w);
+                return t1 <= 1 ? t1 * len1 : len1 + wallHit(hit, end, w) * len2;
+            }));
             hunter.value.rayProgress = 0;
             hunterLoop();
         };
@@ -134,6 +234,14 @@ createApp({
             // 3. 繪製入射點 (入射點/中間點)
             ctx.beginPath(); ctx.arc(cx, cy, 6, 0, Math.PI * 2);
             ctx.fillStyle = '#64748b'; ctx.fill(); ctx.strokeStyle = 'white'; ctx.lineWidth = 2; ctx.stroke();
+
+            // 【新增】繪製牆
+            ctx.save();
+            ctx.lineWidth = 12; ctx.lineCap = 'round'; ctx.strokeStyle = '#b45309';
+            hunter.value.walls.forEach(w => {
+                ctx.beginPath(); ctx.moveTo(w.x1, w.y); ctx.lineTo(w.x2, w.y); ctx.stroke();
+            });
+            ctx.restore();
 
             // 4. 繪製怪物
             const mn = hunter.value.monster;
@@ -211,6 +319,7 @@ createApp({
         };
 
         const handleStart = (e) => {
+            if (hunter.value.isFiring) return; // 【新增】飛行中不可移動
             const r = canvasRef.value.getBoundingClientRect();
             const px = e.clientX - r.left, py = e.clientY - r.top;
             if (Math.hypot(px - hunter.value.sourceX, py - 60) < 40) {
@@ -228,8 +337,7 @@ createApp({
             if (dragTarget.value === 'source') {
                 hunter.value.sourceX = Math.max(30, Math.min(width - 30, px));
             } else if (dragTarget.value === 'mirror') {
-                const limit = width * 0.4;
-                hunter.value.mirrorX = Math.max(width/2 - limit, Math.min(width/2 + limit, px));
+                hunter.value.mirrorX = clampMirrorX(px); // 【修改】
             }
             
             // 如果不在發射中，重置光線進度
@@ -246,7 +354,10 @@ createApp({
             window.addEventListener('resize', () => {
                 width = containerRef.value.clientWidth; height = containerRef.value.clientHeight;
                 canvasRef.value.width = width; canvasRef.value.height = height;
-                draw();
+                // 【修改】畫面尺寸改變就重新出題，避免牆跑位或無解
+                cancelAnimationFrame(animationFrameId);
+                hunter.value.isFiring = false;
+                generateMonster();
             });
         });
 

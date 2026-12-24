@@ -16,7 +16,7 @@
             <span>⬅ 返回選單</span>
         </a>
         <div class="absolute left-1/2 transform -translate-x-1/2 text-sm md:text-base font-bold text-slate-200 pointer-events-none">
-            調整孔洞高度，讓光線穿過並照亮目標
+            調好角度和孔洞，再按發射
         </div>
         <div class="flex gap-3 text-sm font-mono">
             <span class="text-pink-400">Lv {{ rectGame?.level }}</span>
@@ -34,6 +34,15 @@
             @pointerleave="handleEnd"
             @contextmenu.prevent>
         </canvas>
+    </div>
+
+    <!-- 【新增】控制列 -->
+    <div class="control-bar">
+        <button class="ctrl" @click="adjustAngle(-2)">⏫ 上 2°</button>
+        <button class="ctrl" @click="adjustAngle(-0.5)">🔼 上 0.5°</button>
+        <button class="ctrl fire" @click="fire">🔦 發射</button>
+        <button class="ctrl" @click="adjustAngle(0.5)">🔽 下 0.5°</button>
+        <button class="ctrl" @click="adjustAngle(2)">⏬ 下 2°</button>
     </div>
 </div>
 
