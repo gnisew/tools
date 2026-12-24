@@ -530,6 +530,60 @@
   }
 
 
+  /* ========== 自適應版面（平板／電腦） ========== */
+  /* 舞台內的天體依舞台大小等比縮放 */
+  .stage{ container-type:size; }
+  .stage > *{ --s:min(calc(100cqw / 620), calc(100cqh / 300)); }
+  .sun-glow{ left:calc(-165 * var(--s)); width:calc(300 * var(--s)); height:calc(300 * var(--s)); }
+  .sun{ left:calc(-120 * var(--s)); width:calc(195 * var(--s)); height:calc(195 * var(--s)); }
+  body.mirrored .sun-glow{ left:auto; right:calc(-165 * var(--s)); }
+  body.mirrored .sun{ left:auto; right:calc(-120 * var(--s)); }
+  .orbit-path{ width:calc(300 * var(--s)); height:calc(160 * var(--s)); }
+  .earth{ width:calc(66 * var(--s)); height:calc(66 * var(--s)); }
+  .moon-icon{ width:calc(20 * var(--s)); height:calc(20 * var(--s)); }
+
+  /* 平板橫向、電腦：一個畫面放得下 */
+  @media (min-width:721px) and (min-height:480px){
+    body{ height:100vh; height:100dvh; min-height:0; display:flex; flex-direction:column;
+          padding:clamp(8px,2vh,26px) 16px; }
+    .wrap{ flex:1; min-height:0; width:100%; max-width:1280px; display:flex; flex-direction:column; }
+    .top-header{ margin-bottom:0; }
+    .stage-section{ flex:1; min-height:0; max-height:720px; margin-top:clamp(8px,1.8vh,16px);
+                    grid-template-columns:1fr clamp(280px,28vw,380px); grid-template-rows:minmax(0,1fr); }
+    body.mirrored .stage-section{ grid-template-columns:clamp(280px,28vw,380px) 1fr; }
+    .stage{ height:auto; min-height:0; }
+    .view-panel{ min-height:0; gap:8px; }
+    .view-box{ width:clamp(120px,30vh,260px); height:clamp(120px,30vh,260px); }
+    .view-box svg{ width:90%; height:90%; }
+    .view-explain{ flex:1; height:auto; min-height:0; }
+    .view-explain .name{ font-size:clamp(17px,2.4vh,22px); }
+    .view-explain .explain-text{ font-size:clamp(13px,1.9vh,17px); line-height:1.7; }
+    .timeline-card{ margin-top:clamp(8px,1.8vh,14px); padding:clamp(10px,2vh,20px) 22px; }
+  }
+
+  /* 平板直向：舞台在上，月相與說明並排在下 */
+  @media (min-width:600px) and (min-height:800px) and (orientation:portrait){
+    body{ height:100vh; height:100dvh; min-height:0; display:flex; flex-direction:column; padding:16px; }
+    .wrap{ flex:1; min-height:0; width:100%; display:flex; flex-direction:column; }
+    .stage-section, body.mirrored .stage-section{ flex:1; min-height:0; max-height:900px;
+      grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(0,1fr) auto; }
+    .stage, body.mirrored .stage{ order:0; height:auto; min-height:0; }
+    .view-panel, body.mirrored .view-panel{ order:0; flex-direction:row; align-items:flex-start; gap:18px; }
+    .view-box{ width:clamp(190px,28vw,280px); height:clamp(190px,28vw,280px); }
+    .view-box svg{ width:90%; height:90%; }
+    .view-explain{ flex:1; min-width:0; height:clamp(190px,28vw,280px); }
+    .view-explain .name{ font-size:21px; }
+    .view-explain .explain-text{ font-size:16px; }
+  }
+
+  /* 時間軸文字 */
+  .day-labels span{ font-size:clamp(10.5px,.85vw,13px); }
+  @media (max-width:960px){
+    .card.timeline-card{ padding-left:12px; padding-right:12px; }
+    .timeline-row{ gap:8px; }
+    #dayLabelsInner span{ writing-mode:vertical-rl; justify-self:center; letter-spacing:1px; }
+  }
+
 </style>
 </head>
 <body>
@@ -902,18 +956,18 @@
     n = n || 60;
     const theta = p * 2 * Math.PI;
     const rx = r * Math.cos(theta);
-    const dirTerm = rx >= 0 ? 1 : -1;
-    const absrx = Math.abs(rx);
+    // 盈月（朔→望）亮面在右；虧月（望→朔）亮面在左
+    const side = p <= 0.5 ? 1 : -1;
     const pts = [];
     for (let i=0;i<=n;i++){
       const t = i/n;
-      const x = cx + dirTerm*absrx*Math.sin(Math.PI*t);
+      const x = cx + side*rx*Math.sin(Math.PI*t);
       const y = cy - r*Math.cos(Math.PI*t);
       pts.push([x,y]);
     }
     for (let i=n;i>=0;i--){
       const t = i/n;
-      const x = cx + r*Math.sin(Math.PI*t);
+      const x = cx + side*r*Math.sin(Math.PI*t);
       const y = cy - r*Math.cos(Math.PI*t);
       pts.push([x,y]);
     }
@@ -923,7 +977,7 @@
   // ---------- orbit + moon icon ----------
   const moonIcon = document.getElementById('moonIcon');
   const stage = document.getElementById('stage');
-  const ORBIT_RX = 150, ORBIT_RY = 80;
+  const orbitPath = document.querySelector('.orbit-path');
   let mirrored = false;
 
   function updateOrbitMoon(day){
@@ -932,8 +986,8 @@
     const theta = baseAngle + frac*2*Math.PI;
     const stageW = stage.clientWidth, stageH = stage.clientHeight;
     const cx = stageW*(mirrored ? 0.42 : 0.58), cy = stageH/2;
-    const x = cx + ORBIT_RX*Math.cos(theta);
-    const y = cy - ORBIT_RY*Math.sin(theta);
+    const x = cx + (orbitPath.offsetWidth/2)*Math.cos(theta);
+    const y = cy - (orbitPath.offsetHeight/2)*Math.sin(theta);
     moonIcon.style.left = x+'px';
     moonIcon.style.top = y+'px';
   }
@@ -1163,7 +1217,7 @@
     syncMonthDisplayForDay(day);
   });
 
-  window.addEventListener('resize', ()=> updateOrbitMoon(parseInt(slider.value,10)));
+  new ResizeObserver(()=> updateOrbitMoon(parseInt(slider.value,10))).observe(stage);
 
   function openMonthPicker(){
     closeLunarPicker();
