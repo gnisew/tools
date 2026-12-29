@@ -534,10 +534,17 @@
   /* 舞台內的天體依舞台大小等比縮放 */
   .stage{ container-type:size; }
   .stage > *{ --s:min(calc(100cqw / 620), calc(100cqh / 300)); }
-  .sun-glow{ left:calc(-165 * var(--s)); width:calc(300 * var(--s)); height:calc(300 * var(--s)); }
-  .sun{ left:calc(-120 * var(--s)); width:calc(195 * var(--s)); height:calc(195 * var(--s)); }
-  body.mirrored .sun-glow{ left:auto; right:calc(-165 * var(--s)); }
-  body.mirrored .sun{ left:auto; right:calc(-120 * var(--s)); }
+  .stage{ background:transparent; border:none; }
+  .sun-glow{ left:0; width:calc(200 * var(--s)); height:calc(200 * var(--s));
+    background:radial-gradient(circle closest-side, rgba(255,181,69,.4) 60%, rgba(255,181,69,0) 100%); }
+  .sun{ left:calc(35 * var(--s)); width:calc(130 * var(--s)); height:calc(130 * var(--s));
+    box-shadow:0 0 calc(28 * var(--s)) calc(4 * var(--s)) rgba(255,150,50,.35); }
+  .ray{ left:calc(100 * var(--s)); width:70%;
+    background:linear-gradient(90deg, transparent, rgba(255,214,140,.35) 15%, transparent); }
+  body.mirrored .sun-glow{ left:auto; right:0; }
+  body.mirrored .sun{ left:auto; right:calc(35 * var(--s)); }
+  body.mirrored .ray{ left:auto; right:calc(100 * var(--s));
+    background:linear-gradient(270deg, transparent, rgba(255,214,140,.35) 15%, transparent); }
   .orbit-path{ width:calc(300 * var(--s)); height:calc(160 * var(--s)); }
   .earth{ width:calc(66 * var(--s)); height:calc(66 * var(--s)); }
   .moon-icon{ width:calc(20 * var(--s)); height:calc(20 * var(--s)); }
