@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>指法練習與注音打字 原型（Phase 1＋2）</title>
+<title>烏衣行打字｜英打、數字、注音與中文打字練習</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Quicksand:wght@500;600;700&family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="styles.css">
@@ -27,8 +27,9 @@
         <select class="lesson-select course-select" id="courseSelect" title="選擇大課程">
           <option value="basics">🔤 英打基礎</option>
           <option value="digits">🔢 數字基礎</option>
-          <option value="english">⌨️ 英打</option>
+          <option value="elemEn">📘 小學英語</option>
           <option value="zhuyin">ㄅㄆ 注音</option>
+          <option value="chinese">✍️ 中文打字</option>
         </select>
         <span class="control-divider"></span>
         <!-- 【修改】小課程選單原本是原生 <select>，其下拉清單高度完全由瀏覽器決定、無法用 CSS 限制；
@@ -241,6 +242,16 @@
             <!-- 【新增】練完一課後直接回課程首頁，可以立刻看到這一課的卡片打勾 -->
             <button class="btn" id="resultHomeBtn" style="display:none;">📚 課程首頁</button>
           </div>
+          <!-- 【新增】成語課結算：本輪學過的成語回顧清單 -->
+          <div class="chinese-idiom-review" id="chineseIdiomReview" style="display:none;">
+            <div class="chinese-idiom-review-title">📖 本輪練習過的成語</div>
+            <div class="chinese-idiom-review-list" id="chineseIdiomReviewList"></div>
+          </div>
+          <!-- 【新增】小學英語結算：本輪學過的單字／詞組回顧（可點喇叭再聽發音） -->
+          <div class="elem-en-review" id="elemEnReview" style="display:none;">
+            <div class="elem-en-review-title">📘 本輪練習的單字與詞組（點擊可再聽發音）</div>
+            <div class="elem-en-review-list" id="elemEnReviewList"></div>
+          </div>
         </div>
       </div>
     </div>
@@ -289,8 +300,77 @@
       <div class="arena-msg" id="arenaMsg"></div>
     </div>
 
+    <!-- 【新增】小學英語（教育部 300 字）輔助面板：中文釋義＋語音朗讀＋大小寫嚴格模式＋進度條 -->
+    <div class="elem-en-panel" id="elemEnPanel">
+      <div class="elem-en-top-row">
+        <div class="elem-en-meaning" id="elemEnMeaning">
+          <span class="elem-en-tag" id="elemEnTag">詞彙</span>
+          <strong class="elem-en-word" id="elemEnWord"></strong>
+          <span class="elem-en-zh" id="elemEnZh"></span>
+        </div>
+        <div class="elem-en-actions">
+          <button type="button" class="elem-en-pill" id="elemEnSpeakBtn" title="聽這題的英文發音">🔊 朗讀</button>
+          <button type="button" class="elem-en-pill" id="elemEnAutoSpeakBtn" aria-pressed="false" title="切換新題目時自動唸出英文">自動唸：關</button>
+          <button type="button" class="elem-en-pill" id="elemEnZhToggleBtn" aria-pressed="true" title="顯示或隱藏中文意思">中文：開</button>
+          <button type="button" class="elem-en-pill" id="elemEnStrictCaseBtn" aria-pressed="false" title="開啟後大寫字母需要按住 Shift 輸入">Shift 嚴格：關</button>
+        </div>
+      </div>
+      <div class="elem-en-progress-row" id="elemEnProgressRow">
+        <div class="chinese-progress-track"><div class="chinese-progress-fill" id="elemEnProgressFill"></div></div>
+        <span class="chinese-progress-text" id="elemEnProgressText">0 / 0 字</span>
+        <label class="chinese-finish-opt" id="elemEnFinishOpt" title="短文打完最後一個字時自動結算成績">
+          <input type="checkbox" id="elemEnAutoFinishChk" checked>
+          <span>打完本篇即結算</span>
+        </label>
+      </div>
+    </div>
+
     <div class="progress-dots" id="progressDots"></div>
     <div class="text-passage" id="textPassage"></div>
+
+    <!-- 【新增】中文打字（真實 IME 輸入法）專用區域：成語解釋＋目標字提示＋中文輸入框＋標點快捷鍵速查卡 -->
+    <div class="chinese-ime-panel" id="chineseImePanel">
+      <div class="chinese-meaning-box" id="chineseMeaningBox">
+        <span class="chinese-meaning-tag">📖 成語意思</span>
+        <strong class="chinese-meaning-word" id="chineseMeaningWord"></strong>
+        <span class="chinese-meaning-text" id="chineseMeaningText"></span>
+      </div>
+      <div class="chinese-target-bar" id="chineseTargetBar">
+        <span class="chinese-target-label">下一個字：</span>
+        <span class="chinese-target-char" id="chineseTargetChar">我</span>
+        <span class="chinese-target-zhuyin" id="chineseTargetZhuyin"></span>
+        <span class="chinese-target-punct-tip" id="chineseTargetPunctTip"></span>
+        <div class="chinese-bar-actions">
+          <div class="chinese-fontsize-group" id="chineseFontSizeGroup" title="調整閱讀區文字大小">
+            <button type="button" class="chinese-fs-btn" data-size="sm">小</button>
+            <button type="button" class="chinese-fs-btn active" data-size="md">中</button>
+            <button type="button" class="chinese-fs-btn" data-size="lg">大</button>
+          </div>
+          <button type="button" class="chinese-zy-toggle" id="chineseZhuyinToggleBtn" aria-pressed="false" title="開啟或關閉注音提示（三年級預設開啟，四～六年級可自由切換）">ㄅㄆ 注音提示：關</button>
+        </div>
+      </div>
+      <div class="chinese-progress-row" id="chineseProgressRow">
+        <div class="chinese-progress-track"><div class="chinese-progress-fill" id="chineseProgressFill"></div></div>
+        <span class="chinese-progress-text" id="chineseProgressText">0 / 0 字</span>
+        <label class="chinese-finish-opt" id="chineseFinishOpt" title="短文打完最後一個字時自動結算成績">
+          <input type="checkbox" id="chineseAutoFinishChk" checked>
+          <span>打完本篇即結算</span>
+        </label>
+      </div>
+      <div class="chinese-input-row">
+        <input type="text" class="chinese-ime-input" id="chineseImeInput" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="請先按 Space 開始，再用中文輸入法在這裡打字…">
+        <span class="chinese-composing-badge" id="chineseComposingBadge">組字中…</span>
+      </div>
+      <div class="chinese-ime-tip" id="chineseImeTip">💡 請切換到「中文（微軟新注音等）」，打字後用方向鍵 ↓ 選字，按 Enter 確認！</div>
+    </div>
+
+    <div class="chinese-punct-card" id="chinesePunctCard">
+      <div class="chinese-punct-header">
+        <span class="chinese-punct-title">⌨️ 標點符號快捷鍵說明（微軟新注音）</span>
+        <button type="button" class="chinese-punct-toggle" id="chinesePunctToggleBtn" aria-expanded="true">收合</button>
+      </div>
+      <div class="chinese-punct-grid" id="chinesePunctGrid"></div>
+    </div>
 
     <div class="keyboard-tray" id="keyboardTray">
       <div class="keyboard show-fingers" id="keyboard"></div>
@@ -307,6 +387,7 @@
        進度表整個拿掉；提示文字拿掉；「重設進度」按鈕從設定側欄移到這裡，放在首頁頁面最下面。
        內容全部由 JS 的 renderHomeView() 依 COURSES／課程資料動態產生 -->
   <div class="home-view" id="homeView" style="display:none;">
+    <div class="home-filter-bar" id="homeFilterBar" style="display:none;"></div>
     <div id="homeGroups"></div>
     <div class="home-footer">
       <button class="btn btn-ghost" id="resetProgressBtn" title="清除所有課程的完成紀錄">↺ 重設進度</button>
@@ -329,6 +410,9 @@
 </div>
 
 <script src="lessons-data.js"></script>
+<script src="elementary-english-data.js"></script>
+<script src="chinese-lessons-data.js"></script>
+<script src="chinese-zhuyin-dict.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

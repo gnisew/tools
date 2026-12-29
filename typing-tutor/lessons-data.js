@@ -195,62 +195,7 @@ const NUMBER_BASICS_LESSONS = {
                  '(72/8)+9=18','15*3-20=25','200/(5*2)=20','(3.6/1.2)*2=6','50-12.5=37.5'] },
 };
 
-// ---------- 英打（英打練習 Typing Practice）：給已經會打字的人練字彙、句子、全鍵盤與速度 ----------
-// 這裡不教指法，如果還不熟悉鍵盤位置、常常需要看鍵盤才能打字，
-// 建議先去上「英打基礎」課程，把 21 課的指法練過一輪之後再回來這裡練習。
-const LESSONS = {
-  words:   { name:'常用單字 Common Words', desc:'the, and, cat, run… 等 80 個常見英文單字', level:'advanced', type:'words',
-    words:['the','and','you','was','for','are','but','not','can','all',
-           'get','has','him','his','how','man','new','now','old','see',
-           'two','way','who','boy','did','its','let','put','say','she',
-           'too','use','cat','dog','sun','red','big','run','top','job',
-           'fun','pen','desk','fast','slow','jump','play','type','word','home',
-           'ball','book','tree','fish','bird','frog','king','ship','lamp','door',
-           'wall','rain','snow','wind','star','moon','milk','cake','rice','soup',
-           'farm','park','song','ring','gold','iron','rock','sand','pink','blue'] },
-  // 【新增】長單字挑戰：6～9 個字母的單字。單字夠長，太空落字才有「一整個單字落下、要一口氣打完」的感覺，
-  // 預設自動套用「太空落字」（見 app.js 的 AUTO_GAME_BY_LESSON）。
-  longwords: { name:'長單字挑戰 Long Words', desc:'garden, monster, picture, keyboard… 6～9 個字母的單字，一口氣打完整個字。', level:'advanced', type:'words',
-    words:['garden','monster','picture','keyboard','weather','morning','kitchen','holiday','teacher','library',
-           'monkey','rocket','planet','pocket','basket','window','bridge','flower','yellow','purple',
-           'orange','school','friend','family','animal','summer','winter','spring','captain','dolphin',
-           'penguin','giraffe','chicken','rainbow','sandwich','mountain','elephant','birthday','airplane','umbrella',
-           'football','computer','chocolate','adventure','treasure','universe','galaxy','spaceship','astronaut','dinosaur'] },
-  sentences: { name:'句子練習 Sentence Practice', desc:'the cat ran to the sun. 等短句', level:'advanced', type:'sentences',
-    sentences:[
-      'the cat ran to the sun.',
-      'she can see the big dog.',
-      'we play and run all day.',
-      'he has a new red pen.',
-      'put the cup on the desk.',
-      'how did you get the job.',
-      'the boy and girl play fast.',
-      'let us type the word now.',
-      'you can use this old key.',
-      'she said the test was fun.',
-      'a good friend is like a star.',
-      'the sun is up and the sky is blue.',
-      'we ate a big red apple today.',
-      'my cat likes to jump on the bed.',
-      'the dog ran fast to catch the ball.'
-    ] },
-  // 'all'（全鍵盤綜合）的 chars 依賴實際鍵盤上有哪些按鍵字元，
-  // 這裡先放空陣列，等 HTML 主程式把鍵盤 DOM 建好之後，
-  // 會自動把可用字元填進來（見 HTML 內 `LESSONS.all.chars = ...` 那一行）。
-  all:     { name:'全鍵盤綜合', desc:'字母、數字與符號鍵混合練習', level:'advanced', chars: [] },
-  shortcuts: { name:'常用快速鍵 Shortcuts', desc:'Ctrl+C 複製、Ctrl+V 貼上…等9個常用電腦快速鍵。Win 開頭的兩個鍵由作業系統接管，練習時「請勿實際按下去」，比出手勢後按「下一題」按鈕即可（避免跳出系統的語音輸入或截圖功能）。', level:'advanced', type:'shortcuts',
-    shortcuts:[
-      {keys:['ctrl','c'], label:'Ctrl + C', desc:'複製'},
-      {keys:['ctrl','v'], label:'Ctrl + V', desc:'貼上'},
-      {keys:['ctrl','x'], label:'Ctrl + X', desc:'剪下'},
-      {keys:['ctrl','a'], label:'Ctrl + A', desc:'全選'},
-      {keys:['ctrl','s'], label:'Ctrl + S', desc:'儲存'},
-      {keys:['ctrl','f'], label:'Ctrl + F', desc:'尋找'},
-      {keys:['ctrl','h'], label:'Ctrl + H', desc:'取代'},
-      {keys:['win','h'], label:'Win + H', desc:'語音輸入', osLevel:true},
-      {keys:['win','shift','s'], label:'Win + Shift + S', desc:'截圖', osLevel:true}
-    ] }
-};
+// 【已移除】原「英打（LESSONS）」大課程已刪除，改由 elementary-english-data.js 的「小學英語（ELEM_EN_LESSONS）」取代。
 
 // ---------- 注音課程（Phase 2 重新設計：從「單鍵」進到「符合真實鍵位習慣的音節」） ----------
 // 【重新設計說明】原本的注音課程只有「認識鍵位」（聲符/韻符/聲調各自散練）與最後一個

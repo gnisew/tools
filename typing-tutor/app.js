@@ -98,16 +98,27 @@
     keyboardEl.appendChild(rowEl);
   });
 
-  // 【新增】依字元找到實體鍵帽：一般字元直接找；Shift 符號（+ * 等）則找它底下的那顆鍵（+ → = 鍵、* → 8 鍵）
+  // 【新增】依字元找到實體鍵帽：一般字元直接找；大寫字母對應小寫鍵；Shift 符號（+ * 等）找底下那顆鍵（+ → = 鍵、* → 8 鍵）
   function physicalKeyEl(ch){
     if(keyElByChar[ch]) return keyElByChar[ch];
+    if(typeof ch === 'string' && ch.length === 1 && ch >= 'A' && ch <= 'Z'){
+      return keyElByChar[ch.toLowerCase()];
+    }
     return shiftCharMap[ch] ? keyElByChar[shiftCharMap[ch]] : undefined;
   }
   // 【新增】打這個字元需要按哪顆 Shift：回傳要高亮的 Shift 鍵陣列（不需要 Shift 就回傳空陣列）。
   // 標準打法是「另一隻手」按 Shift：底下的鍵在右手 → 用左邊 Shift；在左手 → 用右邊 Shift。
   function shiftKeyElsFor(ch){
-    if(keyElByChar[ch] || !shiftCharMap[ch]) return [];
-    const base = keyElByChar[shiftCharMap[ch]];
+    if(keyElByChar[ch]) return [];
+    let base;
+    if(typeof ch === 'string' && ch.length === 1 && ch >= 'A' && ch <= 'Z'){
+      if(!isElemEnMode() || !isElemEnStrictShift()) return [];
+      base = keyElByChar[ch.toLowerCase()];
+    } else if(shiftCharMap[ch]){
+      base = keyElByChar[shiftCharMap[ch]];
+    } else {
+      return [];
+    }
     const shifts = keyElsBySpecial['shift'] || [];
     if(!base || shifts.length < 2) return [];
     return [ base.dataset.finger.charAt(0) === 'l' ? shifts[1] : shifts[0] ];
@@ -151,22 +162,17 @@
   // MONSTERS、SHOP_ITEMS 等課程／遊戲資料已搬到獨立的 lessons-data.js
   // （用 <script src="lessons-data.js"> 於本檔案 <head> 或
   // 本段 <script> 之前引入，兩者共用同一份全域 const，這裡不再重複宣告）。
-  // 'all'（全鍵盤綜合）在資料檔裡先給空陣列，這裡等鍵盤 DOM 建好、keyElByChar 有內容後才補上實際字元：
-  LESSONS.all.chars = Object.keys(keyElByChar).filter(c=>c!==' ');
-
-  // 【新增】三層課程架構：COURSES是「大課程」清單（英打基礎／數字基礎／英打／注音），每個大課程底下有自己的一組「小課程」(lessons)。
-  // 「英打基礎」是從「英打」獨立出來的入門課程，專門教完全沒學過打字的人指法；
-  // 「英打」則保留給已經會打字、想練字彙／句子／全鍵盤／速度的人，兩者互不混雜。
-  // 「注音打字模式」原本是設定面板裡的開關，現在改成選一個大課程，跟課程選單合而為一，語意更清楚，也才能放進網址參數分享。
+  // 【刪除】原本的「英打（LESSONS）」大課程已移除，改由「小學英語（ELEM_EN_LESSONS）」取代
   const COURSES = [
     { id:'basics',  name:'英打基礎', lessons: TYPING_BASICS_LESSONS, defaultLesson:'h1' },
     { id:'digits',  name:'數字基礎', lessons: NUMBER_BASICS_LESSONS,  defaultLesson:'n456' }, // 【新增】從英打基礎獨立出來的數字／運算符號課程
-    { id:'english', name:'英打',     lessons: LESSONS,               defaultLesson:'words' },
-    { id:'zhuyin',  name:'注音',     lessons: ZHUYIN_LESSONS,        defaultLesson:'layout1' }
+    { id:'elemEn',  name:'小學英語', lessons: ELEM_EN_LESSONS,       defaultLesson:'e3_1' },
+    { id:'zhuyin',  name:'注音',     lessons: ZHUYIN_LESSONS,        defaultLesson:'layout1' },
+    { id:'chinese', name:'中文打字', lessons: CHINESE_LESSONS,       defaultLesson:'g3_1' }
   ];
   function getCourse(id){ return COURSES.find(c=>c.id===id) || COURSES[0]; }
-  let currentCourse = 'basics'; // 預設帶新使用者從「英打基礎」開始，已經會打字的人可自行切到「英打」
-  let lessonByCourse = { basics:'h1', digits:'n456', english:'words', zhuyin:'layout1' }; // 記住每個大課程「上次選的小課程」，切換大課程再切回來時能還原
+  let currentCourse = 'basics'; // 預設帶新使用者從「英打基礎」開始
+  let lessonByCourse = { basics:'h1', digits:'n456', elemEn:'e3_1', zhuyin:'layout1', chinese:'g3_1' }; // 記住每個大課程「上次選的小課程」，切換大課程再切回來時能還原
   // 【新增】切到目前大課程底下的「下一課」，給結束畫面的「下一關」按鈕用；
   // 練到最後一課時繞回第一課（而不是卡住不能按），方便想從頭複習一輪的人
   function goToNextLesson(){
@@ -203,6 +209,26 @@
       // 快速鍵：每一個組合鍵都要多花時間「反應＋比出手勢」，用組合數量估算，每個給 12 秒
       const count = (lesson.shortcuts && lesson.shortcuts.length) || 8;
       seconds = 12 * count;
+    } else if(isElemEnLessonType(lesson.type)){
+      // 小學英語：依年級英文輸入速度估算（上限 3 分鐘）
+      const cpmByGrade = { 3: 35, 4: 48, 5: 62, 6: 75 };
+      const cpm = cpmByGrade[lesson.grade] || 48;
+      const list = lesson.type === 'enPassage' ? (lesson.passages || []) : (lesson.items || []);
+      const avgLen = list.length
+        ? list.reduce((s,x)=>s+String((x && x.text) || '').length, 0) / list.length
+        : 20;
+      const targetChars = lesson.type === 'enPassage' ? avgLen : (lesson.type === 'enSentences' ? avgLen * 3 : Math.max(30, avgLen * 8));
+      seconds = Math.max(30, 15 + (targetChars / cpm) * 60);
+    } else if(isChineseLessonType(lesson.type)){
+      // 中文打字（真實 IME）：依國小 3～6 年級常見打字速度估算（上限 3 分鐘）
+      const cpmByGrade = { 3: 8, 4: 12, 5: 18, 6: 24 };
+      const cpm = cpmByGrade[lesson.grade] || 12;
+      const list = lesson.type === 'chinesePassage' ? (lesson.passages || []) : (lesson.items || []);
+      const avgLen = list.length
+        ? list.reduce((s,x)=>s+Array.from(chineseItemText(x)).length, 0) / list.length
+        : 20;
+      const targetChars = lesson.type === 'chinesePassage' ? avgLen : (lesson.type === 'chineseSentences' ? avgLen * 2 : Math.max(12, avgLen * 5));
+      seconds = Math.max(30, 15 + (targetChars / cpm) * 60);
     } else if(lesson.type === 'words' || lesson.type === 'zhuyinWords'){
       // 單字／詞語：字彙量越大，需要越久才能大致把常見的項目都練過一輪；
       // 用 sqrt 而不是直接乘上數量，避免單字表一長（例如 80 個常用字）估出離譜的時間
@@ -228,7 +254,12 @@
   // 但如果正在「加強練習」模式（只複習少數幾個容易按錯的鍵），改用那幾個鍵來估算，
   // 通常會比原本課程更短，因為加強練習的範圍本來就比一整課小很多
   function currentLessonForAutoTime(){
-    if(drillChars && drillChars.length) return { chars: drillChars };
+    if(drillChars && drillChars.length){
+      if(isChineseMode()){
+        return { type:'chineseWords', grade:(activeLesson().grade || 3), items: drillChars };
+      }
+      return { chars: drillChars };
+    }
     return activeLesson();
   }
 
@@ -239,10 +270,22 @@
     TOTAL_TIME = estimateAutoSeconds(currentLessonForAutoTime());
   }
   function isZhuyinMode(){ return currentCourse === 'zhuyin'; } // 【新增】取代原本的 settings.zhuyinMode，判斷依據改成「目前選的大課程是不是注音」
+  function isChineseMode(){ return currentCourse === 'chinese'; }
+  function isChineseLessonType(t){ return t === 'chineseWords' || t === 'chineseSentences' || t === 'chinesePassage'; }
+  function isElemEnMode(){ return currentCourse === 'elemEn'; }
+  function isElemEnLessonType(t){ return t === 'enWords' || t === 'enPhrases' || t === 'enSentences' || t === 'enPassage'; }
+  function chineseItemText(item){ return typeof item === 'string' ? item : (item && item.text ? item.text : ''); }
+  function chineseItemZhuyin(item){
+    if(!item || typeof item === 'string' || !Array.isArray(item.zhuyin)) return null;
+    return item.zhuyin.map(z => (z === '-' ? '' : z));
+  }
   // 詞彙／句子課程改用「整段文字顯示」模式；加強練習（drillChars）與單鍵／注音課程仍用原本的大字＋鍵盤高亮
+  // 中文打字（真實 IME）與小學英語（非錯鍵加強練習）一律使用閱讀區顯示
   function isPassageMode(){
+    if(isChineseMode()) return true;
     if(drillChars && drillChars.length) return false;
     const lesson = activeLesson();
+    if(isElemEnMode() && isElemEnLessonType(lesson.type)) return true;
     return lesson.type === 'words' || lesson.type === 'sentences';
   }
   // 快速鍵課程：目標不是單一字元，而是「修飾鍵＋主鍵」的組合（例如 Ctrl+C）
@@ -270,6 +313,11 @@
   let AUTO_TIME = true; // 【新增】是否使用「自動時間」：預設開啟，TOTAL_TIME 會在每次 resetAll() 時依 estimateAutoSeconds() 重新計算，不需要使用者自己選
   let infiniteElapsed = 0; // 無限模式下計時「已經過幾秒」，取代倒數用
   let queue = [];
+  let queueZhuyin = [];           // 中文模式專用：與 queue 一一對應的注音小提示（三年級）
+  let queueMeta = [];             // 中文模式專用：與 queue 一一對應的詞條資訊（{ wordText, meaning }）
+  let queueWordBreaks = new Set();// 中文詞語／句子間的視覺間隔索引（不要求輸入空白鍵）
+  const chineseZhuyinCache = {};  // 記憶三年級曾出現過的字→注音，供錯字加強練習沿用
+  let lastChineseItem = null;
   let lastSentence = null;
   let lastZhuyinSentence = null;
   let queueIndex = 0;
@@ -329,6 +377,332 @@
   const bubbleCountdownEl = document.getElementById('bubbleCountdown');
   const countdownBubbleNumEl = document.getElementById('countdownBubbleNum');
   const bubbleNormalEl = document.getElementById('bubbleNormal');
+  const DEFAULT_BUBBLE_WAITING_HTML = bubbleWaitingEl.innerHTML;
+  const DEFAULT_BUBBLE_NORMAL_HTML = bubbleNormalEl.innerHTML;
+  // 【新增】中文打字（真實 IME）專用 DOM
+  const chineseImePanelEl = document.getElementById('chineseImePanel');
+  const chineseMeaningBoxEl = document.getElementById('chineseMeaningBox');
+  const chineseMeaningWordEl = document.getElementById('chineseMeaningWord');
+  const chineseMeaningTextEl = document.getElementById('chineseMeaningText');
+  const chineseTargetCharEl = document.getElementById('chineseTargetChar');
+  const chineseTargetZhuyinEl = document.getElementById('chineseTargetZhuyin');
+  const chineseTargetPunctTipEl = document.getElementById('chineseTargetPunctTip');
+  const chineseZhuyinToggleBtnEl = document.getElementById('chineseZhuyinToggleBtn');
+  // 【新增】注音提示偏好：三年級預設開啟、四～六年級預設關閉，皆可隨時切換並記住
+  const CHINESE_ZY_KEY_G3 = 'typingChineseZhuyinHint.g3';
+  const CHINESE_ZY_KEY_G456 = 'typingChineseZhuyinHint.g456';
+  let chineseZhuyinPrefG3 = true;
+  let chineseZhuyinPrefG456 = false;
+  try{
+    const s3 = localStorage.getItem(CHINESE_ZY_KEY_G3);
+    if(s3 === 'off') chineseZhuyinPrefG3 = false;
+    const s4 = localStorage.getItem(CHINESE_ZY_KEY_G456);
+    if(s4 === 'on') chineseZhuyinPrefG456 = true;
+  }catch(e){}
+  const CHINESE_POLY_KEYS = (typeof CHINESE_POLYPHONE_WORDS !== 'undefined')
+    ? Object.keys(CHINESE_POLYPHONE_WORDS).sort((a,b)=>b.length - a.length)
+    : [];
+  function isChineseZhuyinVisible(){
+    if(!isChineseMode()) return false;
+    const g = (activeLesson() && activeLesson().grade) || 3;
+    return g === 3 ? chineseZhuyinPrefG3 : chineseZhuyinPrefG456;
+  }
+  function syncChineseZhuyinToggleBtn(){
+    const on = isChineseZhuyinVisible();
+    chineseZhuyinToggleBtnEl.classList.toggle('on', on);
+    chineseZhuyinToggleBtnEl.setAttribute('aria-pressed', String(on));
+    chineseZhuyinToggleBtnEl.textContent = on ? 'ㄅㄆ 注音提示：開' : 'ㄅㄆ 注音提示：關';
+  }
+  function resolveChineseZhuyin(text, explicitZy){
+    const chars = Array.from(text || '');
+    if(explicitZy && explicitZy.length === chars.length) return explicitZy;
+    const out = new Array(chars.length).fill('');
+    if(typeof CHINESE_ZHUYIN_DICT === 'undefined') return out;
+    let i = 0;
+    while(i < chars.length){
+      let matched = false;
+      for(const w of CHINESE_POLY_KEYS){
+        const wLen = w.length;
+        if(i + wLen > chars.length) continue;
+        let ok = true;
+        for(let j=0; j<wLen; j++){
+          if(chars[i+j] !== w[j]){ ok = false; break; }
+        }
+        if(ok){
+          const parts = CHINESE_POLYPHONE_WORDS[w].split(/\s+/);
+          for(let j=0; j<wLen; j++) out[i+j] = parts[j] || '';
+          i += wLen;
+          matched = true;
+          break;
+        }
+      }
+      if(!matched){
+        const ch = chars[i];
+        out[i] = CHINESE_ZHUYIN_DICT[ch] || '';
+        i++;
+      }
+    }
+    return out;
+  }
+  const chineseImeInputEl = document.getElementById('chineseImeInput');
+  const chineseComposingBadgeEl = document.getElementById('chineseComposingBadge');
+  const chineseImeTipEl = document.getElementById('chineseImeTip');
+  const chinesePunctCardEl = document.getElementById('chinesePunctCard');
+  const chinesePunctGridEl = document.getElementById('chinesePunctGrid');
+  const chinesePunctToggleBtnEl = document.getElementById('chinesePunctToggleBtn');
+  const DEFAULT_CHINESE_IME_TIP = '💡 請切換到「中文（微軟新注音等）」，打字後用方向鍵 ↓ 選字，按 Enter 確認！（不小心多按空格也不算錯）';
+  const chineseFontSizeGroupEl = document.getElementById('chineseFontSizeGroup');
+  const chineseProgressFillEl = document.getElementById('chineseProgressFill');
+  const chineseProgressTextEl = document.getElementById('chineseProgressText');
+  const chineseFinishOptEl = document.getElementById('chineseFinishOpt');
+  const chineseAutoFinishChkEl = document.getElementById('chineseAutoFinishChk');
+  const chineseIdiomReviewEl = document.getElementById('chineseIdiomReview');
+  const chineseIdiomReviewListEl = document.getElementById('chineseIdiomReviewList');
+  const homeFilterBarEl = document.getElementById('homeFilterBar');
+  let imeComposing = false;
+  let chinesePunctExpanded = true;
+  let chineseTipTimer = null;
+  // 【新增】閱讀區字級偏好（小 / 中 / 大）
+  const CHINESE_FS_KEY = 'typingChineseFontSize.v1';
+  let chineseFontSize = 'md';
+  try{
+    const fsVal = localStorage.getItem(CHINESE_FS_KEY);
+    if(fsVal === 'sm' || fsVal === 'md' || fsVal === 'lg') chineseFontSize = fsVal;
+  }catch(e){}
+  // 【新增】短文打完本篇即結算偏好
+  const CHINESE_AUTOFINISH_KEY = 'typingChineseAutoFinish.v1';
+  let chineseAutoFinish = true;
+  try{
+    if(localStorage.getItem(CHINESE_AUTOFINISH_KEY) === 'off') chineseAutoFinish = false;
+  }catch(e){}
+  chineseAutoFinishChkEl.checked = chineseAutoFinish;
+  chineseAutoFinishChkEl.addEventListener('change', ()=>{
+    chineseAutoFinish = chineseAutoFinishChkEl.checked;
+    try{ localStorage.setItem(CHINESE_AUTOFINISH_KEY, chineseAutoFinish ? 'on' : 'off'); }catch(e){}
+  });
+  function applyChineseFontSize(){
+    textPassageEl.classList.remove('fs-sm', 'fs-lg');
+    if(chineseFontSize === 'sm' || chineseFontSize === 'lg'){
+      textPassageEl.classList.add('fs-' + chineseFontSize);
+    }
+    chineseFontSizeGroupEl.querySelectorAll('.chinese-fs-btn').forEach(btn=>{
+      btn.classList.toggle('active', btn.dataset.size === chineseFontSize);
+    });
+  }
+  chineseFontSizeGroupEl.addEventListener('click', (e)=>{
+    const btn = e.target.closest('.chinese-fs-btn');
+    if(!btn) return;
+    chineseFontSize = btn.dataset.size;
+    try{ localStorage.setItem(CHINESE_FS_KEY, chineseFontSize); }catch(err){}
+    applyChineseFontSize();
+    scrollCurrentChineseCharIntoView(true);
+    if(started && !ended && !locked) chineseImeInputEl.focus();
+  });
+  function scrollCurrentChineseCharIntoView(instant){
+    if(!isChineseMode() && !(isElemEnMode() && activeLesson().type === 'enPassage')) return;
+    if(queueIndex <= 0){
+      textPassageEl.scrollTo({ top: 0, behavior: 'auto' });
+      return;
+    }
+    const curEl = textPassageEl.children[queueIndex];
+    if(!curEl) return;
+    const boxH = textPassageEl.clientHeight;
+    if(!boxH) return;
+    // 用 getBoundingClientRect 相對於閱讀框本身計算位置，避免受 offsetParent 影響而跳錯位置
+    const boxRect = textPassageEl.getBoundingClientRect();
+    const elRect = curEl.getBoundingClientRect();
+    const elTopInContent = (elRect.top - boxRect.top) + textPassageEl.scrollTop;
+    const elH = elRect.height || curEl.offsetHeight;
+    const visibleTop = textPassageEl.scrollTop + 20;
+    const visibleBottom = textPassageEl.scrollTop + boxH - 24;
+    if(instant || elTopInContent < visibleTop || elTopInContent + elH > visibleBottom){
+      const desiredTop = Math.max(0, Math.round(elTopInContent - boxH * 0.32));
+      textPassageEl.scrollTo({ top: desiredTop, behavior: instant ? 'auto' : 'smooth' });
+    }
+  }
+  window.addEventListener('resize', ()=>{
+    if(isChineseMode() && practiceViewEl.style.display !== 'none' && !ended){
+      scrollCurrentChineseCharIntoView(true);
+    }
+  });
+  function updateChineseProgress(){
+    if(!isChineseMode()) return;
+    const total = queue.length || 0;
+    const done = Math.min(queueIndex, total);
+    const pct = total ? Math.round((done / total) * 100) : 0;
+    chineseProgressFillEl.style.width = pct + '%';
+    chineseProgressTextEl.textContent = `${done} / ${total} 字（${pct}%）`;
+    const lesson = activeLesson();
+    const isPassage = !(drillChars && drillChars.length) && lesson && lesson.type === 'chinesePassage';
+    chineseFinishOptEl.classList.toggle('show', !!isPassage);
+  }
+  // 【新增】錯字配對紀錄 { target: { typed: count } }、忘記切中文溫柔提醒、本輪學過的成語紀錄
+  let wrongPairs = {};
+  let englishWarnedOnce = false;
+  let seenIdiomsInRound = new Map();
+  let homeGradeFilter = 'all'; // 'all' | '3' | '4' | '5' | '6'
+  let endedByPassageComplete = false;
+  // 【新增】小學英語（elemEn）專用狀態與 DOM
+  const elemEnPanelEl = document.getElementById('elemEnPanel');
+  const elemEnTagEl = document.getElementById('elemEnTag');
+  const elemEnWordEl = document.getElementById('elemEnWord');
+  const elemEnZhEl = document.getElementById('elemEnZh');
+  const elemEnSpeakBtnEl = document.getElementById('elemEnSpeakBtn');
+  const elemEnAutoSpeakBtnEl = document.getElementById('elemEnAutoSpeakBtn');
+  const elemEnZhToggleBtnEl = document.getElementById('elemEnZhToggleBtn');
+  const elemEnStrictCaseBtnEl = document.getElementById('elemEnStrictCaseBtn');
+  const elemEnProgressFillEl = document.getElementById('elemEnProgressFill');
+  const elemEnProgressTextEl = document.getElementById('elemEnProgressText');
+  const elemEnFinishOptEl = document.getElementById('elemEnFinishOpt');
+  const elemEnAutoFinishChkEl = document.getElementById('elemEnAutoFinishChk');
+  const elemEnReviewEl = document.getElementById('elemEnReview');
+  const elemEnReviewListEl = document.getElementById('elemEnReviewList');
+  let elemEnMetaQueue = [];       // 與 queue 一一對應：{ text, zh, tag, isPassage, itemIdx }
+  let lastElemEnItem = null;
+  let lastSpokenElemEnIdx = -1;
+  let seenElemEnItems = new Map();
+  const ELEM_EN_ZH_KEY = 'typingElemEnZhHint.v1';
+  const ELEM_EN_AUTOSPK_KEY = 'typingElemEnAutoSpeak.v1';
+  const ELEM_EN_STRICT_G3_KEY = 'typingElemEnStrictShift.g3';
+  const ELEM_EN_STRICT_G456_KEY = 'typingElemEnStrictShift.g456';
+  const ELEM_EN_AUTOFIN_KEY = 'typingElemEnAutoFinish.v1';
+  let elemEnShowZh = true;
+  let elemEnAutoSpeak = false;
+  let elemEnStrictG3 = false;
+  let elemEnStrictG456 = true;
+  let elemEnAutoFinish = true;
+  try{
+    if(localStorage.getItem(ELEM_EN_ZH_KEY) === 'off') elemEnShowZh = false;
+    if(localStorage.getItem(ELEM_EN_AUTOSPK_KEY) === 'on') elemEnAutoSpeak = true;
+    if(localStorage.getItem(ELEM_EN_STRICT_G3_KEY) === 'on') elemEnStrictG3 = true;
+    if(localStorage.getItem(ELEM_EN_STRICT_G456_KEY) === 'off') elemEnStrictG456 = false;
+    if(localStorage.getItem(ELEM_EN_AUTOFIN_KEY) === 'off') elemEnAutoFinish = false;
+  }catch(e){}
+  elemEnAutoFinishChkEl.checked = elemEnAutoFinish;
+  elemEnAutoFinishChkEl.addEventListener('change', ()=>{
+    elemEnAutoFinish = elemEnAutoFinishChkEl.checked;
+    try{ localStorage.setItem(ELEM_EN_AUTOFIN_KEY, elemEnAutoFinish ? 'on' : 'off'); }catch(e){}
+  });
+  function isElemEnStrictShift(){
+    if(!isElemEnMode()) return false;
+    const g = (activeLesson() && activeLesson().grade) || 3;
+    return g === 3 ? elemEnStrictG3 : elemEnStrictG456;
+  }
+  const TTS_SUPPORTED = typeof window !== 'undefined' && 'speechSynthesis' in window;
+  function speakEnglish(text){
+    if(!TTS_SUPPORTED || !text) return;
+    try{
+      window.speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(text);
+      u.lang = 'en-US';
+      u.rate = 0.92;
+      const voices = window.speechSynthesis.getVoices ? window.speechSynthesis.getVoices() : [];
+      const enVoice = voices.find(v => /^en[-_]US/i.test(v.lang)) || voices.find(v => /^en/i.test(v.lang));
+      if(enVoice) u.voice = enVoice;
+      window.speechSynthesis.speak(u);
+    }catch(e){}
+  }
+  if(!TTS_SUPPORTED){
+    elemEnSpeakBtnEl.style.display = 'none';
+    elemEnAutoSpeakBtnEl.style.display = 'none';
+  }
+  function syncElemEnButtons(){
+    elemEnZhToggleBtnEl.classList.toggle('on', elemEnShowZh);
+    elemEnZhToggleBtnEl.setAttribute('aria-pressed', String(elemEnShowZh));
+    elemEnZhToggleBtnEl.textContent = elemEnShowZh ? '中文：開' : '中文：關';
+    elemEnAutoSpeakBtnEl.classList.toggle('on', elemEnAutoSpeak);
+    elemEnAutoSpeakBtnEl.setAttribute('aria-pressed', String(elemEnAutoSpeak));
+    elemEnAutoSpeakBtnEl.textContent = elemEnAutoSpeak ? '自動唸：開' : '自動唸：關';
+    const strict = isElemEnStrictShift();
+    elemEnStrictCaseBtnEl.classList.toggle('on', strict);
+    elemEnStrictCaseBtnEl.setAttribute('aria-pressed', String(strict));
+    elemEnStrictCaseBtnEl.textContent = strict ? 'Shift 嚴格：開' : 'Shift 嚴格：關';
+  }
+  elemEnSpeakBtnEl.addEventListener('click', ()=>{
+    const meta = elemEnMetaQueue[queueIndex];
+    if(meta && meta.text) speakEnglish(meta.text);
+  });
+  elemEnAutoSpeakBtnEl.addEventListener('click', ()=>{
+    elemEnAutoSpeak = !elemEnAutoSpeak;
+    try{ localStorage.setItem(ELEM_EN_AUTOSPK_KEY, elemEnAutoSpeak ? 'on' : 'off'); }catch(e){}
+    syncElemEnButtons();
+    if(elemEnAutoSpeak && started && !ended){
+      const meta = elemEnMetaQueue[queueIndex];
+      if(meta && meta.text && !meta.isPassage) speakEnglish(meta.text);
+    }
+  });
+  elemEnZhToggleBtnEl.addEventListener('click', ()=>{
+    elemEnShowZh = !elemEnShowZh;
+    try{ localStorage.setItem(ELEM_EN_ZH_KEY, elemEnShowZh ? 'on' : 'off'); }catch(e){}
+    syncElemEnButtons();
+    updateElemEnBar();
+  });
+  elemEnStrictCaseBtnEl.addEventListener('click', ()=>{
+    const g = (activeLesson() && activeLesson().grade) || 3;
+    if(g === 3){
+      elemEnStrictG3 = !elemEnStrictG3;
+      try{ localStorage.setItem(ELEM_EN_STRICT_G3_KEY, elemEnStrictG3 ? 'on' : 'off'); }catch(e){}
+    } else {
+      elemEnStrictG456 = !elemEnStrictG456;
+      try{ localStorage.setItem(ELEM_EN_STRICT_G456_KEY, elemEnStrictG456 ? 'on' : 'off'); }catch(e){}
+    }
+    syncElemEnButtons();
+    if(started && !ended) showTarget();
+  });
+  elemEnReviewListEl.addEventListener('click', (e)=>{
+    const btn = e.target.closest('.elem-en-review-item');
+    if(!btn) return;
+    speakEnglish(btn.dataset.text || '');
+  });
+  function updateElemEnProgress(){
+    if(!isElemEnMode()) return;
+    const total = queue.length || 0;
+    const done = Math.min(queueIndex, total);
+    const pct = total ? Math.round((done / total) * 100) : 0;
+    elemEnProgressFillEl.style.width = pct + '%';
+    elemEnProgressTextEl.textContent = `${done} / ${total} 字（${pct}%）`;
+    const lesson = activeLesson();
+    const isP = !(drillChars && drillChars.length) && lesson && lesson.type === 'enPassage';
+    elemEnFinishOptEl.classList.toggle('show', !!isP);
+  }
+  function updateElemEnBar(){
+    if(!isElemEnMode()) return;
+    const meta = elemEnMetaQueue[queueIndex] || null;
+    if(meta){
+      elemEnTagEl.textContent = meta.tag || '英語';
+      if(meta.isPassage){
+        elemEnWordEl.textContent = '短文大意：';
+        elemEnZhEl.textContent = elemEnShowZh ? (meta.zh || '') : '（中文已隱藏，可點右側開啟）';
+      } else {
+        elemEnWordEl.textContent = meta.text;
+        elemEnZhEl.textContent = elemEnShowZh ? (meta.zh || '') : '';
+        if(started && !seenElemEnItems.has(meta.text)){
+          seenElemEnItems.set(meta.text, meta.zh || '');
+        }
+        if(started && elemEnAutoSpeak && meta.itemIdx !== lastSpokenElemEnIdx){
+          lastSpokenElemEnIdx = meta.itemIdx;
+          speakEnglish(meta.text);
+        }
+      }
+    } else {
+      elemEnTagEl.textContent = '錯鍵練習';
+      elemEnWordEl.textContent = '';
+      elemEnZhEl.textContent = '';
+    }
+    syncElemEnButtons();
+    updateElemEnProgress();
+  }
+  function applyElemEnDisplay(){
+    const on = isElemEnMode() && !(drillChars && drillChars.length);
+    document.body.classList.toggle('elem-en-mode', isElemEnMode());
+    elemEnPanelEl.classList.toggle('show', on && !ended);
+    if(on){
+      syncElemEnButtons();
+      updateElemEnBar();
+    } else {
+      if(TTS_SUPPORTED) try{ window.speechSynthesis.cancel(); }catch(e){}
+    }
+  }
   const keyHintBarEl = document.getElementById('keyHintBar');
   const physicalKeyHintEl = document.getElementById('physicalKeyHint');
   const bubbleEndedEl = document.getElementById('bubbleEnded');
@@ -426,13 +800,167 @@
     const q = buildQueueRaw();
     if(isShortcutMode()) return q; // 快速鍵課程的題目是組合鍵物件，所有遊戲都不改佇列
     const g = currentGame();
-    return (g && g.shapeQueue) ? g.shapeQueue(q) : q; // 遊戲可以自己決定佇列長相（氣球／地鼠：拿掉空白；落字：依單字分段）
+    if(g && g.shapeQueue){
+      if(isElemEnMode() && elemEnMetaQueue.length === q.length && (g.id === 'drop' || g.id === 'whack' || g.id === 'balloon')){
+        elemEnMetaQueue = elemEnMetaQueue.filter((_, idx) => q[idx] !== ' ');
+      }
+      return g.shapeQueue(q);
+    }
+    return q;
   }
   function buildQueueRaw(){
     // 【新增】沒有顯示鍵盤時，畫面空出一大塊，一次給更多內容（像 TypingClub 那樣攤開整篇），
     // 有顯示鍵盤時維持原本的短佇列，才不會被鍵盤擠到需要捲動。
     const qLen = settings.keyboard ? QUEUE_LEN : QUEUE_LEN_NO_KB;
     const scale = settings.keyboard ? 1 : 3; // 單字／詞語類課程的題量倍率
+    // 【新增】中文打字（真實 IME）專用佇列：詞語／句子間用 queueWordBreaks 保留視覺間距，不要求按空白鍵分隔
+    if(isChineseMode()){
+      const q = [];
+      const zyArr = [];
+      const metaArr = [];
+      const breaks = new Set();
+      const pushItem = (item, addBreakBefore)=>{
+        const text = chineseItemText(item);
+        const chars = Array.from(text);
+        const zy = resolveChineseZhuyin(text, chineseItemZhuyin(item));
+        const meta = (item && typeof item === 'object' && item.meaning)
+          ? { wordText: text, meaning: item.meaning }
+          : null;
+        if(addBreakBefore && q.length) breaks.add(q.length);
+        chars.forEach((ch, idx)=>{
+          const z = zy ? (zy[idx] || '') : '';
+          if(z && !chineseZhuyinCache[ch]) chineseZhuyinCache[ch] = z;
+          q.push(ch);
+          zyArr.push(z);
+          metaArr.push(meta);
+        });
+      };
+      if(drillChars && drillChars.length){
+        const reps = drillChars.length <= 3 ? 4 : 3;
+        const pool = [];
+        for(let r=0; r<reps; r++) pool.push(...drillChars);
+        pool.sort(()=>Math.random()-0.5);
+        pool.forEach((ch, i)=>{
+          if(i > 0 && i % 3 === 0) breaks.add(q.length);
+          q.push(ch);
+          zyArr.push(chineseZhuyinCache[ch] || (typeof CHINESE_ZHUYIN_DICT !== 'undefined' ? (CHINESE_ZHUYIN_DICT[ch] || '') : ''));
+          metaArr.push(null);
+        });
+        queueZhuyin = zyArr;
+        queueMeta = metaArr;
+        queueWordBreaks = breaks;
+        return q;
+      }
+      const lesson = activeLesson();
+      if(lesson.type === 'chineseWords'){
+        const pool = lesson.items || [];
+        const avgLen = pool.length ? pool.reduce((s,x)=>s+Array.from(chineseItemText(x)).length, 0) / pool.length : 2;
+        const hasMeaning = pool.some(x => x && typeof x === 'object' && !!x.meaning);
+        const count = hasMeaning ? 4 : (avgLen <= 1.2 ? 10 : 5);
+        let lastText = null;
+        for(let i=0; i<count; i++){
+          let pick, tries = 0;
+          do {
+            pick = pool[Math.floor(Math.random() * pool.length)];
+            tries++;
+          } while(chineseItemText(pick) === lastText && pool.length > 1 && tries < 8);
+          pushItem(pick, i > 0);
+          lastText = chineseItemText(pick);
+        }
+      } else if(lesson.type === 'chineseSentences'){
+        const pool = lesson.items || [];
+        const count = 2;
+        for(let i=0; i<count; i++){
+          let pick, tries = 0;
+          do {
+            pick = pool[Math.floor(Math.random() * pool.length)];
+            tries++;
+          } while(chineseItemText(pick) === lastChineseItem && pool.length > 1 && tries < 8);
+          lastChineseItem = chineseItemText(pick);
+          pushItem(pick, i > 0);
+        }
+      } else if(lesson.type === 'chinesePassage'){
+        const pool = lesson.passages || [];
+        let pick, tries = 0;
+        do {
+          pick = pool[Math.floor(Math.random() * pool.length)];
+          tries++;
+        } while(chineseItemText(pick) === lastChineseItem && pool.length > 1 && tries < 8);
+        lastChineseItem = chineseItemText(pick);
+        pushItem(pick, false);
+      }
+      queueZhuyin = zyArr;
+      queueMeta = metaArr;
+      queueWordBreaks = breaks;
+      return q;
+    }
+    queueZhuyin = [];
+    queueMeta = [];
+    queueWordBreaks = new Set();
+    // 【新增】小學英語（教育部 300 字）佇列：同時保存每個字元對應的單字／詞組／句子與中文釋義
+    if(isElemEnMode() && !(drillChars && drillChars.length)){
+      const lesson = activeLesson();
+      const q = [];
+      const metaArr = [];
+      const pushEnItem = (item, tag, isPassage, itemIdx, addSpaceBefore)=>{
+        if(addSpaceBefore && q.length){
+          q.push(' ');
+          metaArr.push({ text: item.text, zh: item.zh || item.zhSummary || '', tag, isPassage, itemIdx });
+        }
+        const chars = Array.from(item.text || '');
+        const zh = isPassage ? (item.zhSummary || '') : (item.zh || '');
+        chars.forEach(c=>{
+          q.push(c);
+          metaArr.push({ text: item.text, zh, tag, isPassage, itemIdx });
+        });
+      };
+      if(lesson.type === 'enWords' || lesson.type === 'enPhrases'){
+        const pool = lesson.items || [];
+        const count = lesson.type === 'enWords' ? 5 : 3;
+        const tag = lesson.type === 'enWords' ? '詞彙' : '詞組';
+        let lastTxt = null;
+        for(let i=0; i<count; i++){
+          let pick, tries = 0;
+          do {
+            pick = pool[Math.floor(Math.random() * pool.length)];
+            tries++;
+          } while(pick && pick.text === lastTxt && pool.length > 1 && tries < 8);
+          if(pick){
+            pushEnItem(pick, tag, false, i, i > 0);
+            lastTxt = pick.text;
+          }
+        }
+      } else if(lesson.type === 'enSentences'){
+        const pool = lesson.items || [];
+        const count = 2;
+        for(let i=0; i<count; i++){
+          let pick, tries = 0;
+          do {
+            pick = pool[Math.floor(Math.random() * pool.length)];
+            tries++;
+          } while(pick && pick.text === lastElemEnItem && pool.length > 1 && tries < 8);
+          if(pick){
+            lastElemEnItem = pick.text;
+            pushEnItem(pick, '短句', false, i, i > 0);
+          }
+        }
+      } else if(lesson.type === 'enPassage'){
+        const pool = lesson.passages || [];
+        let pick, tries = 0;
+        do {
+          pick = pool[Math.floor(Math.random() * pool.length)];
+          tries++;
+        } while(pick && pick.text === lastElemEnItem && pool.length > 1 && tries < 8);
+        if(pick){
+          lastElemEnItem = pick.text;
+          pushEnItem(pick, '短文', true, 0, false);
+        }
+      }
+      elemEnMetaQueue = metaArr;
+      lastSpokenElemEnIdx = -1;
+      return q;
+    }
+    elemEnMetaQueue = [];
     // 加強練習模式：只從上一輪「按錯的鍵」抽取，錯越多次出現機率不變、但保證每個鍵都練到多次；
     // 【修改】改用 buildClusteredCharQueue 切成小群組＋空白鍵分隔（原理見上方函式註解）
     if(drillChars && drillChars.length){
@@ -574,15 +1102,153 @@
     });
   }
 
+  const CHINESE_PUNCT_CHAR_SET = new Set(CHINESE_PUNCT_TIPS.map(p=>p.char));
+  function findChinesePunctTip(ch){
+    return CHINESE_PUNCT_TIPS.find(p=>p.char === ch) || null;
+  }
+  function chineseCharsMatch(typed, target){
+    if(typed === target) return true;
+    // 微軟新注音／不同輸入法可能輸出 U+2500「─」或 U+2014「—」，兩者視為等同破折號
+    if(target === '—' && (typed === '─' || typed === '—')) return true;
+    return false;
+  }
+  function setChineseTip(msg, kind){
+    clearTimeout(chineseTipTimer);
+    chineseImeTipEl.textContent = msg;
+    chineseImeTipEl.classList.toggle('warn', kind === 'warn');
+    chineseImeTipEl.classList.toggle('good', kind === 'good');
+    if(kind === 'warn' || kind === 'good'){
+      chineseTipTimer = setTimeout(()=>{
+        chineseImeTipEl.textContent = DEFAULT_CHINESE_IME_TIP;
+        chineseImeTipEl.classList.remove('warn', 'good');
+      }, 4500);
+    }
+  }
+  function renderChinesePunctCard(){
+    if(!isChineseMode()) return;
+    const lesson = activeLesson();
+    const curTarget = queue[queueIndex];
+    const lessonPuncts = new Set((lesson && lesson.punctuations) || []);
+    const grade = (lesson && lesson.grade) || 6;
+    const tips = CHINESE_PUNCT_TIPS.filter(p => p.grade <= grade || lessonPuncts.has(p.char) || p.char === curTarget);
+    chinesePunctGridEl.innerHTML = tips.map(p=>{
+      const active = lessonPuncts.has(p.char) || p.char === curTarget;
+      const sym = p.display || p.char;
+      return `<div class="chinese-punct-item${active?' active':''}">
+        <span class="chinese-punct-sym">${sym}</span>
+        <div class="chinese-punct-info">
+          <span class="chinese-punct-name">${p.name}</span>
+          <span class="chinese-punct-key" title="${p.shortcut}">${p.shortcut}</span>
+        </div>
+      </div>`;
+    }).join('');
+    chinesePunctGridEl.classList.toggle('collapsed', !chinesePunctExpanded);
+    chinesePunctToggleBtnEl.textContent = chinesePunctExpanded ? '收合' : '展開';
+    chinesePunctToggleBtnEl.setAttribute('aria-expanded', String(chinesePunctExpanded));
+  }
+  function updateChineseTargetBar(target){
+    if(!isChineseMode()) return;
+    const showZy = isChineseZhuyinVisible();
+    const zy = showZy ? (queueZhuyin[queueIndex] || '') : '';
+    const meta = queueMeta[queueIndex] || null;
+    if(meta && meta.meaning){
+      chineseMeaningWordEl.textContent = `【${meta.wordText}】`;
+      chineseMeaningTextEl.textContent = meta.meaning;
+      chineseMeaningBoxEl.classList.add('show');
+      if(started && !seenIdiomsInRound.has(meta.wordText)){
+        seenIdiomsInRound.set(meta.wordText, meta.meaning);
+      }
+    } else {
+      chineseMeaningBoxEl.classList.remove('show');
+    }
+    chineseTargetCharEl.textContent = target === ' ' ? '␣' : (target || '');
+    chineseTargetZhuyinEl.textContent = zy;
+    const tip = findChinesePunctTip(target);
+    if(tip){
+      chineseTargetPunctTipEl.textContent = `${tip.name}：${tip.shortcut}`;
+    } else if(target && /^[a-zA-Z0-9:]$/.test(target)){
+      chineseTargetPunctTipEl.textContent = '英數模式：按 Shift 切英文輸入';
+    } else {
+      chineseTargetPunctTipEl.textContent = '';
+    }
+    syncChineseZhuyinToggleBtn();
+    updateChineseProgress();
+  }
+  chineseZhuyinToggleBtnEl.addEventListener('click', ()=>{
+    if(!isChineseMode()) return;
+    const g = (activeLesson() && activeLesson().grade) || 3;
+    if(g === 3){
+      chineseZhuyinPrefG3 = !chineseZhuyinPrefG3;
+      try{ localStorage.setItem(CHINESE_ZY_KEY_G3, chineseZhuyinPrefG3 ? 'on' : 'off'); }catch(e){}
+    } else {
+      chineseZhuyinPrefG456 = !chineseZhuyinPrefG456;
+      try{ localStorage.setItem(CHINESE_ZY_KEY_G456, chineseZhuyinPrefG456 ? 'on' : 'off'); }catch(e){}
+    }
+    syncChineseZhuyinToggleBtn();
+    updateChineseTargetBar(queue[queueIndex]);
+    renderPassage();
+    if(started && !ended && !locked) chineseImeInputEl.focus();
+  });
+  function applyChineseDisplay(){
+    const on = isChineseMode();
+    document.body.classList.toggle('chinese-mode', on);
+    chineseImePanelEl.classList.toggle('show', on && !ended);
+    chinesePunctCardEl.classList.toggle('show', on && !ended);
+    if(on){
+      bubbleWaitingEl.innerHTML = '請切換到中文輸入法（如微軟新注音），準備好後按 <span class="key-pill">Space</span> 開始練習！';
+      bubbleNormalEl.innerHTML = '打字後用方向鍵 <span class="key-pill">↓</span> 選字、按 <span class="key-pill">Enter</span> 確認！（不小心多打空格不算錯）💪';
+      renderChinesePunctCard();
+    } else {
+      chineseMeaningBoxEl.classList.remove('show');
+      bubbleWaitingEl.innerHTML = DEFAULT_BUBBLE_WAITING_HTML;
+      bubbleNormalEl.innerHTML = DEFAULT_BUBBLE_NORMAL_HTML;
+      imeComposing = false;
+      chineseComposingBadgeEl.classList.remove('show');
+      chineseImeInputEl.value = '';
+      if(document.activeElement === chineseImeInputEl) chineseImeInputEl.blur();
+    }
+  }
+  chinesePunctToggleBtnEl.addEventListener('click', ()=>{
+    chinesePunctExpanded = !chinesePunctExpanded;
+    renderChinesePunctCard();
+  });
+
   function renderPassage(){
     textPassageEl.innerHTML = '';
+    const chMode = isChineseMode();
+    const enPassage = isElemEnMode() && !(drillChars && drillChars.length) && activeLesson().type === 'enPassage';
+    textPassageEl.classList.toggle('chinese', chMode);
+    textPassageEl.classList.toggle('elem-en-passage', enPassage);
+    if(chMode) applyChineseFontSize();
+    else textPassageEl.classList.remove('fs-sm', 'fs-lg');
+    const hasRuby = chMode && isChineseZhuyinVisible() && queueZhuyin.some(z => !!z);
+    textPassageEl.classList.toggle('has-ruby', hasRuby);
     queue.forEach((ch,i)=>{
       const span = document.createElement('span');
       const isSpace = ch === ' ';
-      span.className = 'ch' + (i<queueIndex ? ' done' : (i===queueIndex ? ' current' : ' pending'));
-      span.textContent = isSpace ? ' ' : (useUpperDisplay() ? ch.toUpperCase() : ch);
+      const isPunct = chMode && CHINESE_PUNCT_CHAR_SET.has(ch);
+      span.className = 'ch'
+        + (i<queueIndex ? ' done' : (i===queueIndex ? ' current' : ' pending'))
+        + (isPunct ? ' punct' : '')
+        + (isSpace && chMode ? ' space' : '');
+      if(chMode){
+        if(queueWordBreaks.has(i)) span.style.marginLeft = '0.65em';
+        const charSpan = document.createElement('span');
+        charSpan.className = 'ch-char';
+        charSpan.textContent = isSpace ? '␣' : ch;
+        const zySpan = document.createElement('span');
+        zySpan.className = 'ch-zy';
+        zySpan.textContent = hasRuby ? (queueZhuyin[i] || '') : '';
+        span.appendChild(charSpan);
+        if(hasRuby) span.appendChild(zySpan);
+      } else {
+        span.textContent = isSpace ? ' ' : (useUpperDisplay() ? ch.toUpperCase() : ch);
+      }
       textPassageEl.appendChild(span);
     });
+    if(chMode || enPassage){
+      requestAnimationFrame(()=>scrollCurrentChineseCharIntoView(queueIndex === 0));
+    }
   }
 
   // ---------- 【修改】打字小遊戲：忍者抓氣球 ----------
@@ -606,9 +1272,9 @@
   const BALLOON_BASE_FALL_MS = 3000; // 基礎（最慢）掉落時間，維持原本的 3 秒
   const BALLOON_MIN_FALL_MS = 1000;  // 合理的速度上限：最快 1 秒落地
   const BALLOON_SPEEDUP_STEP = 30;   // 【修改】原本每打對一顆就加速 10 毫秒；改成「連續打得快」才加速一次（見下方 PACE 常數），單次幅度相應放大
-  const BALLOON_MAX_FALL_MS = 4500;  // 【新增】打得慢時最多放慢到 4.5 秒，給多一點時間
-  const BALLOON_SLOW_EASE = 150;     // 【新增】打得慢時，每打對一顆多給 150 毫秒
-  const BALLOON_LAND_EASE = 300;     // 【新增】沒打完落地扣血時，多給 300 毫秒（不再一律重置回基礎速度）
+  const BALLOON_MAX_FALL_MS = 5500;  // 【新增】打得慢時最多放慢到 5.5 秒，給較慢的學習者多一點時間
+  const BALLOON_SLOW_EASE = 250;     // 【新增】打得慢時，每打對一顆多給 250 毫秒
+  const BALLOON_LAND_EASE = 450;     // 【新增】沒打完落地扣血時，多給 450 毫秒（不再一律重置回基礎速度）
   // 【新增】氣球與打地鼠共用的「配合打字速度」規則（太空落字的規則見 DROP_*，做法相同）：
   //   ratio ＝ 打完這個字用掉幾成的時間。ratio 高＝打得慢 → 馬上放慢一點，讓學習者多點信心；
   //   ratio 低＝打得快 → 不立刻加速，要「連續」PACE_FAST_NEEDED 個字都很快才加速一次；不快不慢 → 維持速度。
@@ -624,8 +1290,8 @@
   let ninjaRideTimer = null;                                          // 【新增】忍者目前這一次「跳上氣球→落地」的倒數計時器；在時間內打對下一個字就會被清掉，不會真的落地扣血
 
   function isBalloonMode(){
-    // 快速鍵課程的題目是組合鍵、不是單一字元，不適合做成一顆一顆氣球
-    return settings.game === 'balloon' && !isShortcutMode();
+    // 快速鍵與中文 IME 課程不適合做成一顆一顆氣球
+    return settings.game === 'balloon' && !isShortcutMode() && !isChineseMode();
   }
   function balloonLabel(item){
     if(item === ' ') return '␣';
@@ -955,8 +1621,20 @@
       renderGames(); // 快速鍵課程不套用氣球模式，這裡只負責讓各遊戲收起畫面
       return;
     }
+    if(isChineseMode()){
+      updateChineseTargetBar(target);
+      renderChinesePunctCard();
+      dotsEl.style.display = 'none';
+      textPassageEl.classList.add('show');
+      renderPassage();
+      renderGames();
+      return;
+    }
+    if(isElemEnMode() && !(drillChars && drillChars.length)){
+      updateElemEnBar();
+    }
     let physicalChar, finger, displayLabel;
-    let shiftEls = []; // 【新增】這個目標字是否需要 Shift（+、* 這類符號），要一起高亮的 Shift 鍵
+    let shiftEls = []; // 【新增】這個目標字是否需要 Shift（+、*、大寫字母），要一起高亮的 Shift 鍵
     if(isZhuyinMode() && target !== ' '){
       physicalChar = zhuyinToChar[target];
       finger = zhuyinFingerMap[target];
@@ -964,10 +1642,10 @@
       physicalKeyHintEl.textContent = physicalChar ? `（實體按鍵：${physicalChar.toUpperCase()}）` : '';
     } else {
       shiftEls = shiftKeyElsFor(target); // 【新增】
-      // 【修改】Shift 符號（如 +）要看底下那顆實體鍵（=）的手指與位置
-      physicalChar = shiftEls.length ? shiftCharMap[target] : target;
+      const isUpperTarget = typeof target === 'string' && target.length === 1 && target >= 'A' && target <= 'Z';
+      physicalChar = shiftCharMap[target] ? shiftCharMap[target] : (isUpperTarget ? target.toLowerCase() : target);
       finger = keyElByChar[physicalChar] ? keyElByChar[physicalChar].dataset.finger : undefined;
-      displayLabel = target === ' ' ? '␣ 空白鍵' : target.toUpperCase();
+      displayLabel = target === ' ' ? '␣ 空白鍵' : (isElemEnMode() ? target : target.toUpperCase());
       physicalKeyHintEl.textContent = shiftEls.length ? `（實體按鍵：Shift + ${physicalChar.toUpperCase()}）` : '';
     }
     // 【修改】需要 Shift 時，提示文字補上「另一手按住 Shift」
@@ -1202,25 +1880,65 @@
   // 【修改】地鼠停留時間也改成配合打字速度（規則同氣球，見 PACE_*）：
   //   打得慢（用掉 70% 以上時間才打中）→ 下一隻多停留一點；逃走 → 多停留更多；
   //   打得快 → 要連續 3 隻都很快才縮短一次；不快不慢 → 維持。最長停留 WHACK_STAY_MAX。
-  const WHACK_STAY_START = 3200, WHACK_STAY_MIN = 1500, WHACK_STAY_MAX = 4500;
-  const WHACK_STAY_STEP = 120, WHACK_SLOW_EASE = 150, WHACK_ESCAPE_EASE = 350;
-  // 太空落字：一個字落地的時間＝(基礎＋每個字母加成)×速度倍率；每擊落一個倍率再縮小一點
-  const DROP_BASE_MS = 3000, DROP_PER_CHAR_MS = 1000, DROP_MIN_MS = 2800;
+  const WHACK_STAY_START = 3200, WHACK_STAY_MIN = 1500, WHACK_STAY_MAX = 5500;
+  const WHACK_STAY_STEP = 120, WHACK_SLOW_EASE = 250, WHACK_ESCAPE_EASE = 500;
+  // 太空落字：依「每個字元的類型」與「單詞長度」計算落下時間（非字母、Shift 符號、注音與長單字會自動落得較慢）
+  const DROP_BASE_MS = 3200, DROP_PER_CHAR_MS = 1100, DROP_MIN_MS = 3000;
+  const DROP_PER_NON_LETTER_MS = 1650;  // 數字、一般標點符號
+  const DROP_PER_SHIFT_SYM_MS = 2100;   // 需按住 Shift 的符號（+ * ( ) ! ? 等）
+  const DROP_PER_UPPER_MS = 1550;       // 需按住 Shift 的大寫英文字母
+  const DROP_PER_ZHUYIN_MS = 1750;      // 注音符號（跨排鍵位）
+  const DROP_LONG_EXTRA_PER_CHAR = 250; // 超過 5 個字元的長單詞，多出的每個字再加成
+  const DROP_NON_LETTER_MULT = 1.12;    // 含有非英文字母的單詞整體再放慢一點
+  const DROP_NON_LETTER_MIN_MS = 4500;  // 非字母單詞的最短落下時間下限
+  function computeDropFallMs(start, len){
+    let total = DROP_BASE_MS;
+    let hasNonLetter = false;
+    const strictUpper = isElemEnMode() && isElemEnStrictShift();
+    for(let k = 0; k < len; k++){
+      const item = queue[start + k];
+      const ch = typeof item === 'string' ? item : '';
+      if(isZhuyinMode()){
+        hasNonLetter = true;
+        total += DROP_PER_ZHUYIN_MS;
+      } else if(/^[a-z]$/.test(ch)){
+        total += DROP_PER_CHAR_MS;
+      } else if(/^[A-Z]$/.test(ch)){
+        if(strictUpper){ hasNonLetter = true; total += DROP_PER_UPPER_MS; }
+        else { total += DROP_PER_CHAR_MS + 100; }
+      } else if(shiftCharMap[ch]){
+        hasNonLetter = true;
+        total += DROP_PER_SHIFT_SYM_MS;
+      } else if(/^[0-9]$/.test(ch)){
+        hasNonLetter = true;
+        total += 1500;
+      } else {
+        hasNonLetter = true;
+        total += DROP_PER_NON_LETTER_MS;
+      }
+    }
+    if(len > 5) total += (len - 5) * DROP_LONG_EXTRA_PER_CHAR;
+    if(hasNonLetter) total *= DROP_NON_LETTER_MULT;
+    const minMs = hasNonLetter ? Math.max(DROP_NON_LETTER_MIN_MS, len * 850) : Math.max(DROP_MIN_MS, len * 600);
+    return Math.round(Math.max(minMs, total * dropFactor + dropExtraMs));
+  }
   // 【修改】太空落字的速度改成「看玩家打得多快」動態調整（dropFactor 越大落得越慢）：
   //   ・用「打完一個字用掉幾成落下時間」（ratio）判斷：ratio 高＝打得慢、ratio 低＝打得快。
-  //   ・打得慢（ratio ≥ DROP_SLOW_RATIO）：馬上放慢一點；沒打完被撞到：放慢更多。
-  //   ・打得快（ratio ≤ DROP_FAST_RATIO）：不立刻加速，要「連續」DROP_FAST_NEEDED 個字都這麼快才加速一次。
-  //   ・中間（不快不慢）：維持速度，並把連續快速的計數歸零。
-  const DROP_FACTOR_STEP = 0.96, DROP_FACTOR_MIN = 0.55, DROP_FACTOR_MAX = 1.6;
-  const DROP_SLOW_RATIO = 0.7, DROP_FAST_RATIO = 0.45;
-  const DROP_SLOW_STEP = 1.06, DROP_MISS_STEP = 1.12, DROP_FAST_NEEDED = 3;
+  //   ・打得慢（ratio ≥ DROP_SLOW_RATIO）：馬上放慢一點，並累加連續慢速次數，再多補一點點緩衝秒數（dropExtraMs）；
+  //     沒打完被撞到：放慢更多、同時多補緩衝。
+  //   ・打得快（ratio ≤ DROP_FAST_RATIO）：不立刻加速，要「連續」DROP_FAST_NEEDED 個字都這麼快才加速一次（並先慢慢收回緩衝秒數）。
+  //   ・中間（不快不慢）：維持速度，並把連續快速／慢速的計數歸零。
+  const DROP_FACTOR_STEP = 0.96, DROP_FACTOR_MIN = 0.55, DROP_FACTOR_MAX = 2.0;
+  const DROP_SLOW_RATIO = 0.65, DROP_FAST_RATIO = 0.45;
+  const DROP_SLOW_STEP = 1.09, DROP_MISS_STEP = 1.18, DROP_FAST_NEEDED = 3;
+  const DROP_EXTRA_SLOW_STEP = 600, DROP_EXTRA_MISS_STEP = 800, DROP_EXTRA_DECAY = 400, DROP_EXTRA_MAX = 2400;
   let arenaBuiltFor = null;      // 競技場目前畫的是哪個遊戲（切換遊戲才需要重畫場地）
   let arenaHits = 0, arenaMisses = 0, arenaLivesLeft = ARENA_LIVES_MAX;
   let whackSpawnTimer = null, whackEscapeTimer = null, whackHole = -1, whackLastHole = -1, whackStayMs = WHACK_STAY_START, whackT0 = 0, whackFastStreak = 0;
-  let dropSpawnTimer = null, dropLandTimer = null, dropWord = null, dropFactor = 1, dropFastStreak = 0;
+  let dropSpawnTimer = null, dropLandTimer = null, dropWord = null, dropFactor = 1, dropFastStreak = 0, dropSlowStreak = 0, dropExtraMs = 0;
   let dropStarts = [], dropLens = []; // 太空落字：佇列被切成幾個「單字」，各自從第幾個字開始、有幾個字
 
-  function arenaActive(){ return (settings.game === 'whack' || settings.game === 'drop') && !isShortcutMode(); }
+  function arenaActive(){ return (settings.game === 'whack' || settings.game === 'drop') && !isShortcutMode() && !isChineseMode(); }
   function clearArenaTimers(){
     clearTimeout(whackSpawnTimer); clearTimeout(whackEscapeTimer);
     clearTimeout(dropSpawnTimer); clearTimeout(dropLandTimer);
@@ -1231,7 +1949,7 @@
   function resetArena(){
     clearArenaTimers();
     arenaHits = 0; arenaMisses = 0; arenaLivesLeft = ARENA_LIVES_MAX;
-    whackStayMs = WHACK_STAY_START; whackLastHole = -1; whackFastStreak = 0; dropFactor = 1; dropFastStreak = 0;
+    whackStayMs = WHACK_STAY_START; whackLastHole = -1; whackFastStreak = 0; dropFactor = 1; dropFastStreak = 0; dropSlowStreak = 0; dropExtraMs = 0;
     endedByLives = false;
     arenaBuiltFor = null; // 下次 renderArena 會重畫場地
     arenaFieldEl.innerHTML = '';
@@ -1382,7 +2100,7 @@
     const fw = arenaFieldEl.clientWidth, ww = el.offsetWidth;
     const minX = ww/2 + 8, maxX = fw - ww/2 - 8;
     el.style.left = (maxX > minX ? minX + Math.random()*(maxX-minX) : fw/2) + 'px';
-    const fallMs = Math.max(DROP_MIN_MS, (DROP_BASE_MS + u.len*DROP_PER_CHAR_MS) * dropFactor);
+    const fallMs = computeDropFallMs(u.start, u.len);
     void el.offsetWidth; // 先讓瀏覽器記住起點（畫面上方），下一行改 top 才會有落下動畫
     el.style.transition = `top ${fallMs}ms linear`;
     el.style.top = 'calc(84% - 40px)';
@@ -1397,6 +2115,8 @@
     w.el.classList.add('boom');
     setTimeout(()=>w.el.remove(), 450);
     dropFactor = Math.min(DROP_FACTOR_MAX, dropFactor * DROP_MISS_STEP); // 被撞到：明顯放慢一點
+    dropExtraMs = Math.min(DROP_EXTRA_MAX, dropExtraMs + DROP_EXTRA_MISS_STEP); // 再額外多補緩衝秒數
+    dropSlowStreak++;
     dropFastStreak = 0;
     arenaLivesLeft = Math.max(0, arenaLivesLeft - 1);
     renderArenaHud();
@@ -1420,14 +2140,26 @@
       const ratio = (performance.now() - w.t0) / w.fallMs;
       if(ratio >= DROP_SLOW_RATIO){
         dropFactor = Math.min(DROP_FACTOR_MAX, dropFactor * DROP_SLOW_STEP);
+        dropSlowStreak++;
+        // 若連續打得慢（2 題以上），再額外多加一點點緩衝秒數（最多 +2.4 秒）
+        if(dropSlowStreak >= 2){
+          dropExtraMs = Math.min(DROP_EXTRA_MAX, dropExtraMs + DROP_EXTRA_SLOW_STEP);
+        }
         dropFastStreak = 0;
       } else if(ratio <= DROP_FAST_RATIO){
+        dropSlowStreak = 0;
         dropFastStreak++;
         if(dropFastStreak >= DROP_FAST_NEEDED){
-          dropFactor = Math.max(DROP_FACTOR_MIN, dropFactor * DROP_FACTOR_STEP);
+          // 先慢慢收回額外緩衝秒數，再逐步加速
+          if(dropExtraMs > 0){
+            dropExtraMs = Math.max(0, dropExtraMs - DROP_EXTRA_DECAY);
+          } else {
+            dropFactor = Math.max(DROP_FACTOR_MIN, dropFactor * DROP_FACTOR_STEP);
+          }
           dropFastStreak = 0;
         }
       } else {
+        dropSlowStreak = 0;
         dropFastStreak = 0;
       }
       renderArenaHud();
@@ -1602,11 +2334,16 @@
     locked = false;
     wrongStreak = 0;
     lockoutOverlayEl.classList.remove('show');
+    if(isChineseMode() && !ended){
+      chineseImeInputEl.disabled = false;
+      if(started) chineseImeInputEl.focus();
+    }
   }
   function startLockout(){
     locked = true;
     clearKeyStates();
     lockoutOverlayEl.classList.add('show');
+    if(isChineseMode()) chineseImeInputEl.disabled = true;
     clearTimeout(lockoutId);
     lockoutId = setTimeout(()=>{
       clearLockout();
@@ -1626,7 +2363,13 @@
     const target = queue[queueIndex];
     const keyEl = physicalKeyEl(ch); // 【修改】原本 keyElByChar[ch]；改成也認得 Shift 符號（+ → = 鍵）
     const pressedValue = isZhuyinMode() ? (ch === ' ' ? ' ' : charToZhuyin[ch]) : ch;
-    const isMatch = pressedValue !== undefined && pressedValue === target;
+    const isMatch = pressedValue !== undefined && (
+      (isElemEnMode() && isElemEnStrictShift())
+        ? pressedValue === target
+        : (typeof target === 'string' && typeof pressedValue === 'string'
+            ? pressedValue.toLowerCase() === target.toLowerCase()
+            : pressedValue === target)
+    );
     if(isMatch){
       correct++; score += 10;
       streak++;
@@ -1641,6 +2384,20 @@
       gameCorrect();
       noteResult(true); // 【新增】
       queueIndex++;
+      // 【新增】小學英語短文勾選「打完本篇即結算」時，打完最後一字立即結算
+      const isEnPassage = isElemEnMode() && !(drillChars && drillChars.length) && activeLesson().type === 'enPassage';
+      if(isEnPassage && elemEnAutoFinish && queueIndex >= queue.length){
+        endedByPassageComplete = true;
+        updateElemEnProgress();
+        correctNumEl.textContent = correct;
+        wrongNumEl.textContent = wrong;
+        scoreNumEl.textContent = score;
+        streakNumEl.textContent = streak;
+        updateAccuracy();
+        updateSpeed();
+        endSession();
+        return;
+      }
       showTarget();
     } else if(keyEl){ // 【修改】原本 keyElByChar[ch]；Shift 符號按錯也要算錯誤
       wrong++;
@@ -1747,13 +2504,162 @@
     handleKey(k.char);
   }
 
+  // ---------- 【新增】中文打字（真實 IME 輸入法）判定 ----------
+  function processChineseInput(rawText){
+    if(!isChineseMode() || ended || !started || locked) return;
+    const chars = Array.from(rawText || '');
+    if(!chars.length) return;
+    let hadWrong = false;
+    let hadCorrect = false;
+    for(const ch of chars){
+      if(ended || locked) break;
+      // 略過意外的換行控制字元
+      if(ch === '\n' || ch === '\r') continue;
+      if(queueIndex >= queue.length){
+        queue = buildQueue();
+        queueIndex = 0;
+      }
+      const target = queue[queueIndex];
+      // 【新增】不小心多打了半形或全形空格（且目標不是空格）時，直接略過不算錯、不中斷連勝
+      if((ch === ' ' || ch === '　') && target !== ' ' && target !== '　'){
+        continue;
+      }
+      if(chineseCharsMatch(ch, target)){
+        englishWarnedOnce = false;
+        correct++; score += 10;
+        streak++;
+        if(streak > bestStreak) bestStreak = streak;
+        if(streak % 5 === 0) showStreakToast(streak);
+        beep(660, 0.12);
+        gameCorrect();
+        noteResult(true);
+        queueIndex++;
+        hadCorrect = true;
+        // 【新增】短文模式勾選「打完本篇即結算」時，打完最後一字立即結束並結算成績
+        const lesson = activeLesson();
+        const isPassage = !(drillChars && drillChars.length) && lesson && lesson.type === 'chinesePassage';
+        if(isPassage && chineseAutoFinish && queueIndex >= queue.length){
+          endedByPassageComplete = true;
+          updateChineseProgress();
+          correctNumEl.textContent = correct;
+          wrongNumEl.textContent = wrong;
+          scoreNumEl.textContent = score;
+          streakNumEl.textContent = streak;
+          updateAccuracy();
+          updateSpeed();
+          chineseImeInputEl.value = '';
+          endSession();
+          return;
+        }
+      } else {
+        // 【新增】忘記切換中文輸入法（目標是漢字卻打到英文字母）：第 1 次僅溫柔提醒不計錯、不中斷連勝
+        if(/^[a-zA-Z]$/.test(ch) && /[\u4e00-\u9fff]/.test(target) && !englishWarnedOnce){
+          englishWarnedOnce = true;
+          setChineseTip(`💡 偵測到英文「${ch}」，請先按 Shift 切換成中文輸入法（這次不算錯，再試一次吧）！`, 'warn');
+          chineseImeInputEl.classList.remove('correct-flash');
+          chineseImeInputEl.classList.add('wrong-flash');
+          setTimeout(()=>chineseImeInputEl.classList.remove('wrong-flash'), 260);
+          break;
+        }
+        wrong++;
+        wrongCounts[target] = (wrongCounts[target] || 0) + 1;
+        if(!wrongPairs[target]) wrongPairs[target] = {};
+        wrongPairs[target][ch] = (wrongPairs[target][ch] || 0) + 1;
+        streak = 0;
+        beep(180, 0.18);
+        gameWrong();
+        const currentSpan = textPassageEl.children[queueIndex];
+        if(currentSpan){
+          currentSpan.classList.add('wrong-flash');
+          setTimeout(()=>currentSpan.classList.remove('wrong-flash'), 320);
+        }
+        const tip = findChinesePunctTip(target);
+        const zy = isChineseZhuyinVisible() ? (queueZhuyin[queueIndex] || '') : '';
+        if(/^[a-zA-Z]$/.test(ch) && /[\u4e00-\u9fff]/.test(target)){
+          setChineseTip(`💡 剛剛輸入了英文「${ch}」，請記得把輸入法切換成「中文（微軟新注音等）」喔！`, 'warn');
+        } else if(CHINESE_HALF_TO_FULL[ch] === target){
+          setChineseTip(`💡 這個是全形標點「${target}」喔！${tip ? `快捷鍵：${tip.shortcut}` : ''}`, 'warn');
+        } else if(tip){
+          setChineseTip(`💡 下一個是${tip.name}「${tip.display || target}」，可以試試 ${tip.shortcut}`, 'warn');
+        } else if(/^[a-zA-Z0-9:]$/.test(target)){
+          setChineseTip(`💡 下一個是英數字「${target}」，請先按 Shift 切換成英文模式輸入！`, 'warn');
+        } else {
+          setChineseTip(`💡 剛剛打的是「${ch}」，下一個字是「${target}」${zy ? `（${zy}）` : ''}。新注音選到不同字時，請按方向鍵 ↓ 向下選字，選好後按 Enter 確認！`, 'warn');
+        }
+        noteResult(false);
+        hadWrong = true;
+        break; // 遇到第一個錯字就停下來，避免一詞誤選導致整串連扣
+      }
+    }
+    chineseImeInputEl.value = '';
+    if(hadWrong){
+      chineseImeInputEl.classList.remove('correct-flash');
+      chineseImeInputEl.classList.add('wrong-flash');
+      setTimeout(()=>chineseImeInputEl.classList.remove('wrong-flash'), 320);
+    } else if(hadCorrect){
+      chineseImeInputEl.classList.add('correct-flash');
+      setTimeout(()=>chineseImeInputEl.classList.remove('correct-flash'), 180);
+    }
+    correctNumEl.textContent = correct;
+    wrongNumEl.textContent = wrong;
+    scoreNumEl.textContent = score;
+    streakNumEl.textContent = streak;
+    updateAccuracy();
+    showTarget();
+  }
+
+  chineseImeInputEl.addEventListener('compositionstart', ()=>{
+    if(!isChineseMode()) return;
+    imeComposing = true;
+    chineseComposingBadgeEl.classList.add('show');
+  });
+  chineseImeInputEl.addEventListener('compositionend', ()=>{
+    if(!isChineseMode()) return;
+    imeComposing = false;
+    chineseComposingBadgeEl.classList.remove('show');
+    setTimeout(()=>{
+      if(!imeComposing && chineseImeInputEl.value){
+        processChineseInput(chineseImeInputEl.value);
+      }
+    }, 0);
+  });
+  chineseImeInputEl.addEventListener('input', ()=>{
+    if(!isChineseMode() || imeComposing) return;
+    if(!started){
+      chineseImeInputEl.value = '';
+      return;
+    }
+    if(chineseImeInputEl.value){
+      processChineseInput(chineseImeInputEl.value);
+    }
+  });
+  chineseImeInputEl.addEventListener('paste', (e)=>{
+    e.preventDefault();
+    setChineseTip('💡 請自己用鍵盤打字練習，不能貼上喔！', 'warn');
+  });
+  chineseImeInputEl.addEventListener('drop', (e)=>{
+    e.preventDefault();
+  });
+
   window.addEventListener('keydown', (e)=>{
     // 【新增】不在打字練習畫面時（例如停在課程首頁或打字紀錄頁）不接收按鍵，
     // 否則在首頁按空白鍵會偷偷觸發看不見的倒數與計分
     if(practiceViewEl.style.display === 'none') return;
     if(ended) return;
     if(locked){ e.preventDefault(); return; } // 【新增】鎖定期間吃掉所有按鍵
-    const k = e.key.toLowerCase();
+    // 【新增】中文打字（真實 IME）：開始後完全放行給輸入框與作業系統輸入法
+    if(isChineseMode()){
+      if(!started){
+        if(e.key === ' ' && !counting){
+          e.preventDefault();
+          startCountdown();
+        }
+      }
+      return;
+    }
+    const rawKey = e.key;
+    const isSingleLetter = rawKey.length === 1 && ((rawKey >= 'a' && rawKey <= 'z') || (rawKey >= 'A' && rawKey <= 'Z'));
+    const k = (isElemEnMode() && isElemEnStrictShift() && isSingleLetter) ? rawKey : rawKey.toLowerCase();
     if(k===' ' || k==='tab') e.preventDefault();
     if(!started){
       if(k===' ' && !counting) startCountdown(); // 按空白鍵才開始倒數
@@ -1766,6 +2672,8 @@
       handleShortcutKey(e);
       return;
     }
+    // 【新增】忽略純修飾鍵（Shift/Control/Alt/Meta），避免按住 Shift 準備打大寫時誤判為錯誤鍵
+    if(isElemEnMode() && isElemEnStrictShift() && ['shift','control','alt','meta','capslock'].includes(rawKey.toLowerCase())) return;
     const pressedEl = physicalKeyEl(k); // 【修改】原本 keyElByChar[k]；Shift 符號（+、*）也要讓底下的鍵亮起按下效果
     if(pressedEl){
       e.preventDefault();
@@ -1858,8 +2766,23 @@
         mistakeCharsForDrill = [];
         drillMistakesBtn.style.display = 'none';
       } else if(mistakes.length){
-        const label = mistakes.map(([ch,n])=> (ch===' '?'␣':ch.toUpperCase()) + '×' + n).join('、');
-        mistakesLineEl.textContent = '最容易按錯的鍵：' + label;
+        let label;
+        if(isChineseMode()){
+          label = mistakes.map(([ch, n])=>{
+            const pm = wrongPairs[ch];
+            if(pm){
+              const topWrong = Object.entries(pm).sort((a,b)=>b[1]-a[1])[0];
+              if(topWrong && topWrong[0]){
+                return `${ch}（誤打「${topWrong[0]}」×${topWrong[1]}${n > topWrong[1] ? `，共${n}次` : ''}）`;
+              }
+            }
+            return `${ch}×${n}`;
+          }).join('、');
+        } else {
+          label = mistakes.map(([ch,n])=> (ch===' '?'␣':ch.toUpperCase()) + '×' + n).join('、');
+        }
+        mistakesLineEl.textContent = (isChineseMode() ? '最容易打錯的字：' : '最容易按錯的鍵：') + label;
+        drillMistakesBtn.textContent = isChineseMode() ? '🎯 練習錯字' : '🎯 練習錯鍵';
         mistakeCharsForDrill = allMistakeEntries.map(([ch])=>ch);
         drillMistakesBtn.style.display = 'inline-block';
       } else {
@@ -1872,6 +2795,46 @@
 
     bubbleNormalEl.style.display = 'none';
     keyHintBarEl.style.display = 'none';
+    if(isChineseMode()){
+      if(endedByPassageComplete){
+        resultTitleEl.style.display = '';
+        resultTitleEl.textContent = '🎉 本篇完成！這一輪的成績';
+      }
+      imeComposing = false;
+      chineseComposingBadgeEl.classList.remove('show');
+      chineseImeInputEl.value = '';
+      chineseImeInputEl.disabled = true;
+      chineseImePanelEl.classList.remove('show');
+      chinesePunctCardEl.classList.remove('show');
+      if(seenIdiomsInRound.size > 0){
+        chineseIdiomReviewListEl.innerHTML = Array.from(seenIdiomsInRound.entries())
+          .map(([w, m])=>`<div class="chinese-idiom-review-item"><strong>${w}</strong><span>${m}</span></div>`)
+          .join('');
+        chineseIdiomReviewEl.style.display = 'block';
+      } else {
+        chineseIdiomReviewEl.style.display = 'none';
+      }
+    } else {
+      chineseIdiomReviewEl.style.display = 'none';
+    }
+    if(isElemEnMode()){
+      if(endedByPassageComplete){
+        resultTitleEl.style.display = '';
+        resultTitleEl.textContent = '🎉 本篇完成！這一輪的成績';
+      }
+      elemEnPanelEl.classList.remove('show');
+      if(TTS_SUPPORTED) try{ window.speechSynthesis.cancel(); }catch(e){}
+      if(seenElemEnItems.size > 0 && activeLesson().type !== 'enSentences'){
+        elemEnReviewListEl.innerHTML = Array.from(seenElemEnItems.entries())
+          .map(([t, z])=>`<button type="button" class="elem-en-review-item" data-text="${String(t).replace(/"/g,'&quot;')}"><div class="elem-en-review-text"><strong>${t}</strong><span>${z}</span></div><span class="elem-en-review-spk">🔊</span></button>`)
+          .join('');
+        elemEnReviewEl.style.display = 'block';
+      } else {
+        elemEnReviewEl.style.display = 'none';
+      }
+    } else {
+      elemEnReviewEl.style.display = 'none';
+    }
     mascotRowEl.style.display = ''; // 【新增】結束時把泡泡區塊還原顯示（氣球模式進行中會被 applyBalloonDisplay 整塊隱藏），確保看得到成績
     balloonSkyEl.classList.remove('show'); // 【新增】結束時一併收起氣球天空，把版面讓給結算卡片
     dotsEl.style.display = 'none'; // 【新增】結束時隱藏中間「單鍵佇列」預覽，避免跟上方結算卡片同時出現顯得雜亂
@@ -1925,6 +2888,14 @@
     speedBaselineElapsed = 0;
     streak=0; bestStreak=0;
     wrongCounts = {};
+    wrongPairs = {};
+    englishWarnedOnce = false;
+    seenIdiomsInRound = new Map();
+    seenElemEnItems = new Map();
+    lastSpokenElemEnIdx = -1;
+    endedByPassageComplete = false;
+    chineseIdiomReviewEl.style.display = 'none';
+    elemEnReviewEl.style.display = 'none';
     queue = buildQueue();
     queueIndex = 0;
     trayEl.classList.remove('ended');
@@ -1949,9 +2920,11 @@
     bubbleWaitingEl.style.display = 'block';
     if(drillChars && drillChars.length){
       const keysLabel = drillChars.map(c=>c===' '?'␣':c.toUpperCase()).join('、');
-      lessonInfoNameEl.textContent = '🎯 加強練習模式';
-      lessonInfoDescEl.textContent = `反覆練習最容易按錯的鍵（${keysLabel}）－按「返回一般練習」可切回課程`;
-      lessonSelectEl.title = '加強練習模式（錯誤鍵複習）';
+      lessonInfoNameEl.textContent = isChineseMode() ? '🎯 錯字加強練習' : '🎯 加強練習模式';
+      lessonInfoDescEl.textContent = isChineseMode()
+        ? `反覆練習最容易打錯的字（${keysLabel}）－按「返回一般練習」可切回課程`
+        : `反覆練習最容易按錯的鍵（${keysLabel}）－按「返回一般練習」可切回課程`;
+      lessonSelectEl.title = isChineseMode() ? '錯字加強練習' : '加強練習模式（錯誤鍵複習）';
       exitDrillBtn.style.display = 'inline-block';
     } else {
       const lesson = activeLesson();
@@ -1961,12 +2934,24 @@
       lessonSelectEl.title = `${lesson.name}：${lesson.desc}`;
       exitDrillBtn.style.display = 'none';
     }
+    if(isChineseMode()){
+      imeComposing = false;
+      chineseComposingBadgeEl.classList.remove('show');
+      chineseImeInputEl.value = '';
+      chineseImeInputEl.disabled = false;
+      chineseImeInputEl.placeholder = '請先按 Space 或「開始」鈕開始練習…';
+      setChineseTip(DEFAULT_CHINESE_IME_TIP);
+      updateChineseTargetBar(queue[queueIndex]);
+    }
+    applyChineseDisplay();
+    applyElemEnDisplay();
     clearKeyStates();
     const passageMode = isPassageMode();
     dotsEl.style.display = passageMode ? 'none' : 'flex';
     textPassageEl.classList.toggle('show', passageMode);
     if(passageMode){
       renderPassage();
+      if(isChineseMode()) textPassageEl.scrollTo({ top: 0, behavior: 'auto' });
     } else {
       renderDots();
     }
@@ -2015,6 +3000,15 @@
               keyHintBarEl.style.display = 'block';
             }
             started = true;
+            if(isChineseMode()){
+              chineseImeInputEl.disabled = false;
+              chineseImeInputEl.value = '';
+              chineseImeInputEl.placeholder = '用中文輸入法在這裡打字並選字…';
+              chineseImeInputEl.focus();
+            }
+            if(isElemEnMode()){
+              updateElemEnBar();
+            }
             updateStartBtnLabel();
             endInfiniteBtn.style.display = (TOTAL_TIME === Infinity) ? 'inline-block' : 'none';
             showTarget();
@@ -2134,6 +3128,8 @@
     keyboardEl.classList.toggle('show-zhuyin', settings.keyZhuyin);
     keyboardEl.classList.toggle('show-symbol', settings.keySymbol);
     keyboardEl.classList.toggle('zhuyin-emphasis', zhuyin);
+    applyChineseDisplay();
+    applyElemEnDisplay();
   }
 
   function renderLessonOptions(){
@@ -2207,6 +3203,10 @@
         lessonByCourse[currentCourse] = lessonParam;
         hasLessonInUrl = true; 
       }
+      const gradeParam = params.get('grade');
+      if((currentCourse === 'chinese' || currentCourse === 'elemEn') && gradeParam && ['3','4','5','6'].includes(gradeParam)){
+        homeGradeFilter = gradeParam;
+      }
       // 【新增】讀取遊戲參數
       const gameParam = params.get('game');
       hasGameInUrl = !!gameParam; // 【新增】網址有指定遊戲（含 off）就以網址為準，不做自動套用
@@ -2227,6 +3227,8 @@
     params.set('course', currentCourse);
     if(includeLesson !== false){
       params.set('lesson', activeLessonKey());
+    } else if((currentCourse === 'chinese' || currentCourse === 'elemEn') && homeGradeFilter !== 'all'){
+      params.set('grade', homeGradeFilter);
     }
     
     // 【新增】將目前開啟的小遊戲寫入網址參數
@@ -2274,11 +3276,6 @@
       neqn:'drop', nparen:'drop',              // 等號算式、括弧運算式＝太空落字
       nmix:'ghost'                             // 綜合運算式（畢業挑戰）＝影子賽跑
     },
-    english: {
-      words:'race', longwords:'drop',          // 常用單字＝賽跑、長單字挑戰＝太空落字
-      sentences:'ghost',                       // 句子＝影子賽跑（跟自己的最佳速度比）
-      all:'whack'                              // 全鍵盤綜合＝打地鼠（隨機鍵位反應練習）
-    },
     zhuyin: {
       layout1:'balloon', layout2:'whack',      // 鍵位總覽：依欄位順序＝氣球、左右交錯＝打地鼠
       // 音節組合（基礎）z1～z4：一般練習、不套用遊戲；（遊戲挑戰）z5～z8：每課一個遊戲
@@ -2286,6 +3283,18 @@
       z7:'drop',                               // 上排＋數字排＝太空落字（一個音節一組）
       z8:'ghost',                              // 全鍵盤音節綜合（畢業）＝影子賽跑
       words:'race', sentences:'ghost'          // 注音詞語＝賽跑、注音句子＝影子賽跑
+    },
+    elemEn: {
+      e3_3:'drop', e3_5:'drop', e3_6:'race', e3_7:'race', e3_9:'race', e3_10:'ghost',
+      e4_2:'drop', e4_4:'drop', e4_5:'race', e4_6:'race', e4_8:'race', e4_10:'ghost',
+      e5_2:'drop', e5_4:'drop', e5_5:'race', e5_6:'race', e5_8:'race', e5_10:'ghost',
+      e6_2:'drop', e6_4:'race', e6_5:'race', e6_7:'race', e6_9:'race', e6_10:'ghost'
+    },
+    chinese: {
+      g3_4:'race', g3_idiom:'race', g3_7:'race', g3_8:'ghost',
+      g4_2:'race', g4_idiom2:'race', g4_3:'race', g4_6:'race', g4_8:'ghost',
+      g5_idiom:'race', g5_4:'race', g5_5:'race', g5_8:'ghost',
+      g6_idiom:'race', g6_3:'race', g6_4:'race', g6_6:'race', g6_8:'ghost'
     }
   };
   // 【新增】「依課程自動套用遊戲模式」總開關（預設開啟，記在 localStorage）：
@@ -2517,7 +3526,7 @@
 
   // 每筆紀錄的統計都配一個 emoji 圖示，讀起來比純文字有趣一點
   function renderHistoryCard(record){
-    const courseIcon = record.course === 'zhuyin' ? 'ㄅㄆ 注音' : record.course === 'basics' ? '🔤 英打基礎' : record.course === 'digits' ? '🔢 數字基礎' : '⌨️ 英打';
+    const courseIcon = record.course === 'chinese' ? '✍️ 中文打字' : record.course === 'elemEn' ? '📘 小學英語' : record.course === 'zhuyin' ? 'ㄅㄆ 注音' : record.course === 'basics' ? '🔤 英打基礎' : record.course === 'digits' ? '🔢 數字基礎' : '⌨️ 英打';
     const totalAttempts = record.correct + record.wrong; // 【新增】這筆紀錄的總按鍵次數，標註在正確率旁邊
     return `
       <div class="history-card">
@@ -2645,12 +3654,44 @@
   const homeNavBtnEl = document.getElementById('homeNavBtn');
   const resetProgressBtnEl = document.getElementById('resetProgressBtn');
 
-  const COURSE_TAB_LABEL = { basics:'🔤 英打基礎', digits:'🔢 數字基礎', english:'⌨️ 英打', zhuyin:'ㄅㄆ 注音' };
+  const COURSE_TAB_LABEL = { basics:'🔤 英打基礎', digits:'🔢 數字基礎', elemEn:'📘 小學英語', zhuyin:'ㄅㄆ 注音', chinese:'✍️ 中文打字' };
 
   // 卡片中央的主視覺：盡量沿用 TypingClub「看圖就知道這課在練什麼」的做法——
   // 只教少數幾個新鍵的課直接把鍵名放大顯示（例如 F J），其他依課程類型給對應的圖示
   function lessonVisual(lesson, courseId){
     const name = lesson.name || '';
+    if(courseId === 'elemEn'){
+      if(/Lion/i.test(name)) return { cls:'emoji', text:'🦁' };
+      if(/Hills/i.test(name)) return { cls:'emoji', text:'⛰️' };
+      if(lesson.type === 'enPassage') return { cls:'emoji', text:'📄' };
+      if(lesson.type === 'enSentences') return { cls:'emoji', text:'💬' };
+      if(lesson.type === 'enPhrases') return { cls:'emoji', text:'🧩' };
+      if(/情緒|覺察/.test(name)) return { cls:'emoji', text:'🧊' };
+      if(/數字/.test(name)) return { cls:'keys', text:'123' };
+      if(/顏色/.test(name)) return { cls:'emoji', text:'🎨' };
+      if(/食物/.test(name)) return { cls:'emoji', text:'🍎' };
+      if(/天氣/.test(name)) return { cls:'emoji', text:'⛅' };
+      if(/動物/.test(name)) return { cls:'emoji', text:'🦁' };
+      if(/過去式/.test(name)) return { cls:'keys', text:'-ed' };
+      return { cls:'keys', text:'Aa' };
+    }
+    if(courseId === 'chinese'){
+      if(/情緒|感受|期待|覺察|冰山/.test(name)) return { cls:'emoji', text:'🧊' };
+      if(lesson.type === 'chinesePassage') return { cls:'emoji', text:'📄' };
+      if(/逗號與句號/.test(name)) return { cls:'keys', text:'，。' };
+      if(/問號/.test(name)) return { cls:'keys', text:'？' };
+      if(/驚嘆號/.test(name)) return { cls:'keys', text:'！' };
+      if(/頓號/.test(name)) return { cls:'keys', text:'、' };
+      if(/冒號與引號/.test(name)) return { cls:'keys', text:'：「」' };
+      if(/分號/.test(name)) return { cls:'keys', text:'；' };
+      if(/書名號/.test(name)) return { cls:'keys', text:'《》' };
+      if(/刪節號/.test(name)) return { cls:'keys', text:'……' };
+      if(/破折號/.test(name)) return { cls:'keys', text:'——' };
+      if(/成語/.test(name)) return { cls:'emoji', text:'📖' };
+      if(/同音字/.test(name)) return { cls:'keys', text:'在再' };
+      if(lesson.type === 'chineseSentences') return { cls:'emoji', text:'💬' };
+      return { cls:'keys', text:'漢' };
+    }
     if(lesson.type === 'shortcuts') return { cls:'emoji', text:'⚡' };
     if(lesson.type === 'sentences' || lesson.type === 'zhuyinSentences') return { cls:'emoji', text:'📖' };
     if(lesson.type === 'words' || lesson.type === 'zhuyinWords') return { cls:'emoji', text:'📦' };
@@ -2680,15 +3721,44 @@
     const keys = Object.keys(source);
     const activeKey = activeLessonKey();
 
+    // 1.5) 中文打字 / 小學英語專屬：年級快速篩選與完成進度摘要
+    if(currentCourse === 'chinese' || currentCourse === 'elemEn'){
+      const countDone = (filterKeys)=>filterKeys.filter(k=>{
+        const p = getLessonProgress(currentCourse, k);
+        return !!(p && p.done);
+      }).length;
+      const grades = [
+        { id:'all', label:'全部年級' },
+        { id:'3', label:'🌱 三年級' },
+        { id:'4', label:'🌿 四年級' },
+        { id:'5', label:'🌳 五年級' },
+        { id:'6', label:'🏆 六年級' }
+      ];
+      homeFilterBarEl.innerHTML = grades.map(g=>{
+        const gk = g.id === 'all' ? keys : keys.filter(k=>String(source[k].grade) === g.id);
+        const doneN = countDone(gk);
+        return `<button type="button" class="home-filter-btn${homeGradeFilter===g.id?' active':''}" data-grade="${g.id}">
+          <span>${g.label}</span>
+          <span class="home-filter-count">${doneN}/${gk.length}</span>
+        </button>`;
+      }).join('');
+      homeFilterBarEl.style.display = 'flex';
+    } else {
+      homeFilterBarEl.style.display = 'none';
+    }
+
     // 2) 依 group 分區的卡片方格
+    const visibleKeys = ((currentCourse === 'chinese' || currentCourse === 'elemEn') && homeGradeFilter !== 'all')
+      ? keys.filter(k=>String(source[k].grade) === homeGradeFilter)
+      : keys;
     const orderedGroups = [];
-    keys.forEach(k=>{
+    visibleKeys.forEach(k=>{
       const g = groupNameOf(source[k]);
       if(!orderedGroups.includes(g)) orderedGroups.push(g);
     });
     let html = '';
     orderedGroups.forEach(g=>{
-      const groupKeys = keys.filter(k=>groupNameOf(source[k])===g);
+      const groupKeys = visibleKeys.filter(k=>groupNameOf(source[k])===g);
       if(!groupKeys.length) return;
       html += `<div class="home-group"><div class="home-group-title">${g}</div><div class="home-grid">`;
       groupKeys.forEach(k=>{
@@ -2711,6 +3781,14 @@
     });
     homeGroupsEl.innerHTML = html;
   }
+
+  homeFilterBarEl.addEventListener('click', (e)=>{
+    const btn = e.target.closest('.home-filter-btn');
+    if(!btn) return;
+    homeGradeFilter = btn.dataset.grade || 'all';
+    updateUrlParams(false);
+    renderHomeView();
+  });
 
   // 【修改】選頂部列的主課程（大課程）下拉選單：切換大課程並重畫卡片（同時同步頂部列原本的大課程下拉與小課程清單），
   // 並把新選的大課程寫回網址參數（只留 course，不含 lesson），方便使用者複製課程首頁的網址分享
